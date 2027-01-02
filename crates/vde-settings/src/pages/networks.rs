@@ -992,7 +992,10 @@ impl Networks {
             }
 
             Asked::CameraSight(turn, sight) => {
-                if let Some(scanner) = self.scanning.as_mut().filter(|scanner| scanner.turn == turn)
+                if let Some(scanner) = self
+                    .scanning
+                    .as_mut()
+                    .filter(|scanner| scanner.turn == turn)
                 {
                     scanner.heard(sight);
                 }

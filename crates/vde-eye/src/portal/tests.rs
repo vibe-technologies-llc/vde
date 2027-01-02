@@ -235,6 +235,7 @@ fn only_our_own_refusal_is_forgotten() {
 fn camera_presence_is_read_and_heard_live_without_asking_permission() {
     let desk = Desk::new("presence");
     let (sent, heard) = channel();
+
     let watching = Presence::watched_on(desk.bus.joined(), move |is_present| {
         let _ = sent.send(is_present);
     });

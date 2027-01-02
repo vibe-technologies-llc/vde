@@ -259,11 +259,7 @@ impl Presence {
     }
 }
 
-async fn watch_presence_on(
-    bus: &Connection,
-    stop: &Stop,
-    told: &impl Fn(bool),
-) -> Result<()> {
+async fn watch_presence_on(bus: &Connection, stop: &Stop, told: &impl Fn(bool)) -> Result<()> {
     const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
     let rule = MatchRule::builder()
@@ -305,8 +301,7 @@ async fn watch_presence_on(
             String,
             HashMap<String, OwnedVariant>,
             Vec<String>,
-        )> = message.body().deserialize()
-        else {
+        )> = message.body().deserialize() else {
             continue;
         };
 

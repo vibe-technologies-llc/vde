@@ -16,7 +16,6 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: a tunnel of WireGuard by a code held before the camera, the phone as a camera and a microphone, the weather in the taskbar, quick settings and on the lock screen, and a control of recording that tells size and sound.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -216,6 +215,8 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   drawing, which lie where their whole field does.
 - [M] The control of a recording tells neither how large the film has become nor what is heard, and the microphone cannot be muted there; before a recording nothing shows that the microphone hears. `vde-film` would have to say
   it over `vde_film_v1`, and `vde-shot` to measure the microphone (`vde_status::Meter`) only while that is shown.
+  Settled: the size and the levels are told only while the control is unfolded, at most once and ten times a second. Muting is for the recording alone, leaves silence in step with the picture and sets in by a ramp of 5 to 10 ms,
+  and a muted microphone stays visible on the folded control. Before a recording the level stands beside the switch of the microphone, with "No sound" after 3 silent seconds.
 - [S] `vde-shot`: a mark that was made is chosen by the page keys and moved or sized by the arrows, but its colour and the rest are only reached
   with Tab, and a freehand line is drawn in straight pieces by the keys. Neither was tried with a screen reader.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at
@@ -300,6 +301,7 @@ In the order they are built:
 - [S] What plays on either side and the pause for a call tried with a real phone: covers, seeking, volume, two players at once, and a call by the phone as well as one by an app. So far it is tried over the loopback.
 - [M] The notices of an iPhone, over Bluetooth by Apple's ANCS, and what plays on it by AMS. BlueZ carries them, without an app that has to be open.
 - [M] The phone as a camera and a microphone of the computer, over PipeWire, where programs choose it as any other.
+  The computer's half is begun and unfinished on the branch `sprint/phone-camera` of the third computer, where `docs/PHONE_CAMERA.md` says what stands and what is missing: above all the Android app.
 - [S] Messages by SMS read and answered from the computer, and who calls. Google's store lets few apps read SMS, so it may have to be left out of the one that is published there.
 - [S] Both apps tried for weeks on real phones of several makers, as those kill what runs from behind each in its own way, and what they need written down.
 - [S] Both apps given out: a key for Android's packages, an Apple developer account for iPhones and the stores, which the person has to get. Until then CI makes an APK that can be installed, and proves that the app
@@ -319,11 +321,13 @@ The small ones come first, as they are of use soonest.
   would send them to the plain servers, which are held already: found out first whether `cgroup/connect_unix` can read the path, or only the hooks for security modules (`lsm_cgroup`).
 - [S] Programs beside or within a tunnel tried for weeks on a real computer: with browsers, games, Flatpak and programs that hand over to one that runs, as the computer sleeps, and as the tunnel drops.
 - [M] Tunnels of WireGuard where no NetworkManager runs: made, given their keys, and blocked for by `vde-helper`, over the netlink of the kernel. The page says now that there is no service.
-- [S] A tunnel of WireGuard by QR code held before the camera. From a picture it is read already.
+- [S] A tunnel of WireGuard read by a real camera: how far away and how dim a code on a phone may be, a camera that must focus first, and the question of the portal for Settings.
 - [S] The block of a tunnel tried for weeks on a real computer: as it sleeps and wakes, from a dock to Wi-Fi, with providers whose servers change their address, with a hotel's sign-in page, and with `systemd-resolved` and without.
   The tests in namespaces know a cable, one peer and a NetworkManager without a resolver of its own.
 - [M] `vde-weather`: the panel tile, the weather in the taskbar and on the lock screen. The window is there, with the official warnings, and keeps its places and units
   in `[weather]` of the settings. Settled: the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there; a warning takes the place of the sentence.
+  All three are off at first. The lock screen never asks the network and never names the place, and the panel does not ask either: it starts `vde-weather --renews`, a run without a window that fills the cache of `vde-sky` as `RefreshPolicy` allows, only while
+  one of the three is on. A forecast older than 6 hours says nothing.
 - [M] `vde-scan`: paper made into pictures and PDF. Scanners on the network and on USB without drivers, by eSCL (AirScan) and IPP over USB, which nearly all of the last ten years speak; older ones need SANE,
   which is C, and are told of as not supported. The preview with the frame found by itself, several pages by the feeder or one after another, straightened, cleaned of shadows, empty backs left out, turned and put in order. Letters read from it
   (`ocrs`, pure Rust) so that the PDF can be searched. A phone of section 9 is a scanner too.

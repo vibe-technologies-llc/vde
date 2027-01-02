@@ -737,6 +737,7 @@ pub fn preferred_mode(modes: &[Mode]) -> Option<Mode> {
             && rates_of(**size).first().is_some_and(|rate| *rate >= SMOOTH)
     });
     let size = *smooth.or_else(|| sizes.first())?;
+
     let rates = rates_of(size);
     let rate = rates
         .iter()

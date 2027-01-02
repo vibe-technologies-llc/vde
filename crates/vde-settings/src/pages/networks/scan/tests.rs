@@ -20,8 +20,10 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_config::Settings;
+use vde_connections::network;
 use vde_core::{Maps, Picture, Pixels, Secret, Size, Written};
-use vde_eye::{Eye, Frame, Gate, Order, Sight, Surroundings};
+use vde_eye::{Eye, Frame, Gate, Lensed, Order, Sight, Surroundings};
+use vde_picture::write_a_png;
 use vde_status::{Around, Tunnel};
 use vde_stream::{
     Mode, Packing, Rate,
@@ -30,7 +32,8 @@ use vde_stream::{
         lens::{Lens, Matchmaker, Shape},
     },
 };
-use vde_toolkit::{App, Desk, Offscreen, widgets::Measure};
+use vde_toolkit::{App, Desk, Offscreen, render::Renderer, theme::Appearance, widgets::Measure};
+use vde_words::Language;
 
 use super::{CameraWorld, Reader, Sees, Stage};
 use crate::{
@@ -203,8 +206,10 @@ fn camera_yuy2_of(
 ) -> Vec<u8> {
     let picture = qr::drawn(&Secret::of(text)).unwrap();
     let qr_side = 320_i32;
+
     let qr_pixels = picture.drawn_at(qr_side).unwrap();
     let (wide, tall) = (size.width as usize, size.height as usize);
+
     let mut gray = vec![200_u8; wide * tall];
     let (cx, cy) = (wide as f32 / 2.0, tall as f32 / 2.0);
     let target_side = (wide.min(tall) as f32) * scale;
@@ -216,6 +221,7 @@ fn camera_yuy2_of(
         for x in 0..wide {
             let dx = x as f32 - cx;
             let dy = y as f32 - cy;
+
             let rx = dx * cos + dy * sin;
             let ry = -dx * sin + dy * cos;
             let sx = ((rx + half) / target_side) * qr_side as f32;
@@ -224,6 +230,7 @@ fn camera_yuy2_of(
             if sx >= 0.0 && sy >= 0.0 && sx < qr_side as f32 && sy < qr_side as f32 {
                 let ix = sx as usize;
                 let iy = sy as usize;
+
                 let at = (iy * qr_side as usize + ix) * Pixels::BYTES_OF_ONE;
 
                 gray[y * wide + x] = qr_pixels.bytes[at];
@@ -312,6 +319,7 @@ fn pump_until(window: &mut Offscreen<SettingsApp>, done: impl Fn(&SettingsApp) -
         }
 
         assert!(started.elapsed() < LONG, "timed out waiting for scanner");
+
         thread::sleep(Duration::from_millis(15));
     }
 }
@@ -321,9 +329,11 @@ fn a_turned_smaller_unsharp_and_mirrored_code_goes_through_the_camera_and_become
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
     let yuy2 = camera_yuy2_of(TUNNEL, mode().size, 0.58, 12.0, true, true);
+
     let _lens = Lens::running(&daemon, lens_of("front-camera", Arc::new(Mutex::new(yuy2))));
     let live = Arc::new(AtomicUsize::new(0));
     let folder = env::temp_dir().join(format!("vde-settings-scan-tunnel-{}", process::id()));
+
     let cameras = Rc::new(StandInCameras {
         daemon: Arc::clone(&daemon),
         folder,
@@ -348,9 +358,11 @@ fn a_code_of_something_else_says_so_and_keeps_reading_until_a_tunnel_comes() {
     let _matchmaker = Matchmaker::running(&daemon);
     let other = camera_yuy2_of("https://example.com", mode().size, 0.6, 0.0, false, false);
     let shown = Arc::new(Mutex::new(other));
+
     let _lens = Lens::running(&daemon, lens_of("front-camera", Arc::clone(&shown)));
     let live = Arc::new(AtomicUsize::new(0));
     let folder = env::temp_dir().join(format!("vde-settings-scan-other-{}", process::id()));
+
     let cameras = Rc::new(StandInCameras {
         daemon: Arc::clone(&daemon),
         folder,
@@ -383,9 +395,11 @@ fn frames_without_a_code_keep_showing_and_reading_without_error() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
     let shown = Arc::new(Mutex::new(blank_yuy2(mode().size)));
+
     let _lens = Lens::running(&daemon, lens_of("front-camera", shown));
     let live = Arc::new(AtomicUsize::new(0));
     let folder = env::temp_dir().join(format!("vde-settings-scan-blank-{}", process::id()));
+
     let cameras = Rc::new(StandInCameras {
         daemon: Arc::clone(&daemon),
         folder,
@@ -419,9 +433,11 @@ fn a_camera_that_goes_away_is_told_in_its_place() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
     let shown = Arc::new(Mutex::new(blank_yuy2(mode().size)));
+
     let lens = Lens::running(&daemon, lens_of("front-camera", shown));
     let live = Arc::new(AtomicUsize::new(0));
     let folder = env::temp_dir().join(format!("vde-settings-scan-gone-{}", process::id()));
+
     let cameras = Rc::new(StandInCameras {
         daemon: Arc::clone(&daemon),
         folder,
@@ -460,10 +476,12 @@ fn several_cameras_offer_a_choice_and_switch_when_chosen() {
         false,
         false,
     )));
+
     let _lens_one = Lens::running(&daemon, lens_of("camera-one", first));
     let _lens_two = Lens::running(&daemon, lens_of("camera-two", second));
     let live = Arc::new(AtomicUsize::new(0));
     let folder = env::temp_dir().join(format!("vde-settings-scan-two-{}", process::id()));
+
     let cameras = Rc::new(StandInCameras {
         daemon: Arc::clone(&daemon),
         folder,
@@ -518,27 +536,33 @@ fn the_camera_is_let_go_of_in_every_case_that_hides_or_leaves_it() {
     let start = |window: &mut Offscreen<SettingsApp>| {
         window.says(Message::Turn(Page::Vpn));
         window.says(Message::Networks(Asked::ScanWithCamera));
+
         assert!(window.app().networks.scanner().is_some());
         assert_eq!(live.load(Ordering::SeqCst), 1);
     };
 
     start(&mut window);
     window.says(Message::Networks(Asked::CancelScan));
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
 
     start(&mut window);
+
     let back = window
         .app()
         .networks
         .goes_back(window.app().connections.air())
         .unwrap();
+
     window.says(back);
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
 
     start(&mut window);
     window.says(Message::Turn(Page::Network));
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
 
@@ -546,30 +570,40 @@ fn the_camera_is_let_go_of_in_every_case_that_hides_or_leaves_it() {
     window.says(Message::Networks(Asked::OpenTunnel(Box::new(
         Tunnel::unknown("Work"),
     ))));
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
+
     window.says(Message::Networks(Asked::Back));
 
     start(&mut window);
     window.says(Message::Seek("mouse".to_owned()));
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
+
     window.says(Message::Seek(String::new()));
 
     start(&mut window);
+
     let mut desk = Desk::default();
+
     window.app_mut().comes_into_sight(false, &mut desk);
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
+
     window.app_mut().comes_into_sight(true, &mut desk);
 
     start(&mut window);
     window.says(Message::Locked);
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
 
     start(&mut window);
     window.is_asked_to_close();
+
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);
 }
@@ -581,8 +615,15 @@ fn scan_choice_appears_only_while_a_camera_is_present_live() {
     let without = vpn::ways_to_add(&around, false);
     let with = vpn::ways_to_add(&around, true);
 
-    assert!(!without.iter().any(|entry| entry.text == "Scan with the camera"));
-    assert!(with.iter().any(|entry| entry.text == "Scan with the camera"));
+    assert!(
+        !without
+            .iter()
+            .any(|entry| entry.text == "Scan with the camera")
+    );
+    assert!(
+        with.iter()
+            .any(|entry| entry.text == "Scan with the camera")
+    );
 }
 
 #[test]
@@ -590,6 +631,7 @@ fn a_panicking_or_slow_try_stops_neither_the_reader_nor_later_frames() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&attempts);
     let (sent, heard) = channel();
+
     let reader = Reader::started(
         move |frame| {
             let count = seen.fetch_add(1, Ordering::SeqCst);
@@ -667,28 +709,212 @@ fn portal_refusal_busy_and_silent_states_offer_try_again() {
     let turn = window.app().networks.scanner().unwrap().turn;
 
     window.says(Message::Networks(Asked::CameraSight(turn, Sight::Refused)));
-    assert_eq!(window.app().networks.scanner().unwrap().stage, Stage::Refused);
+
+    assert_eq!(
+        window.app().networks.scanner().unwrap().stage,
+        Stage::Refused
+    );
 
     window.says(Message::Networks(Asked::TryScanAgain));
+
     assert!(matches!(orders.borrow().last(), Some(Order::AskAgain)));
 
     window.says(Message::Networks(Asked::CameraSight(
         turn,
         Sight::Busy(Some("/usr/bin/obs".into())),
     )));
+
     assert_eq!(
         window.app().networks.scanner().unwrap().stage,
         Stage::Busy(Some("obs".to_owned()))
     );
 
     window.says(Message::Networks(Asked::TryScanAgain));
+
     assert!(matches!(orders.borrow().last(), Some(Order::Again)));
 
     window.says(Message::Networks(Asked::CameraSight(turn, Sight::Silent)));
-    assert_eq!(window.app().networks.scanner().unwrap().stage, Stage::Silent);
+
+    assert_eq!(
+        window.app().networks.scanner().unwrap().stage,
+        Stage::Silent
+    );
 
     window.says(Message::Networks(Asked::TryScanAgain));
+
     assert!(matches!(orders.borrow().last(), Some(Order::Again)));
+}
+
+struct PosedEye(Frame);
+
+impl Sees for PosedEye {
+    fn order(&self, _order: Order) {}
+
+    fn newest(&self) -> Option<Frame> {
+        Some(self.0.clone())
+    }
+}
+
+struct PosedCameras(Frame);
+
+impl CameraWorld for PosedCameras {
+    fn watch_presence(&self, told: Box<dyn Fn(bool) + Send>) -> Box<dyn Any> {
+        told(true);
+        Box::new(())
+    }
+
+    fn open_eye(&self, _told: Box<dyn Fn(Sight) + Send>) -> vde_eye::Result<Box<dyn Sees>> {
+        Ok(Box::new(PosedEye(self.0.clone())))
+    }
+}
+
+fn posed(text: &str) -> Frame {
+    let form = vde_stream::Form {
+        mode: mode(),
+        tint: vde_stream::Tint::default(),
+    };
+    let yuy2 = camera_yuy2_of(text, mode().size, 0.55, 9.0, true, true);
+
+    let pixels = vde_eye::developed(form, mode().size.width as u32 * 2, &yuy2, true).unwrap();
+
+    Frame {
+        picture: Picture::written_in(
+            Pixels {
+                size: pixels.size,
+                bytes: pixels.bytes.into(),
+            },
+            Written::default(),
+        ),
+        is_mirrored: true,
+        taken_at: Instant::now(),
+    }
+}
+
+fn cameras_called(names: &[&str]) -> Sight {
+    Sight::Cameras(
+        names
+            .iter()
+            .map(|name| Lensed {
+                name: (*name).to_owned(),
+                label: (*name).to_owned(),
+                modes: vec![mode()],
+                knobs: Vec::new(),
+            })
+            .collect(),
+    )
+}
+
+fn stages() -> [(&'static str, Vec<Sight>, bool); 5] {
+    [
+        ("asking", vec![Sight::Asking], false),
+        (
+            "live",
+            vec![cameras_called(&["Built-in camera"]), Sight::Frame],
+            false,
+        ),
+        (
+            "wrong-code",
+            vec![
+                cameras_called(&["Built-in camera", "Camera on the screen"]),
+                Sight::Frame,
+            ],
+            true,
+        ),
+        ("refused", vec![Sight::Refused], false),
+        (
+            "busy",
+            vec![Sight::Busy(Some("/usr/bin/obs".into()))],
+            false,
+        ),
+    ]
+}
+
+fn scanning(
+    settings: &Settings,
+    measure: Measure,
+    (sights, is_wrong): (Vec<Sight>, bool),
+) -> Offscreen<SettingsApp> {
+    let mut app = SettingsApp {
+        settings: settings.clone(),
+        ..SettingsApp::default()
+    };
+
+    app.networks
+        .set_cameras(Rc::new(PosedCameras(posed("https://example.com"))));
+
+    let mut window = Offscreen::of(app, settings, measure);
+
+    window.is_sized(1060, 760);
+    window.says(Message::Turn(Page::Vpn));
+    window.says(Message::Network(network::Asked::Heard(Some(Around {
+        tunnels: vec![Tunnel::unknown("Work")],
+        ..Around::default()
+    }))));
+    window.says(Message::Networks(Asked::ScanWithCamera));
+
+    let turn = window.app().networks.scanner().unwrap().turn;
+
+    for sight in sights {
+        window.says(Message::Networks(Asked::CameraSight(turn, sight)));
+    }
+
+    if is_wrong {
+        window.says(Message::Networks(Asked::Scanned(
+            turn,
+            Box::new(Decoded::SomethingElse),
+        )));
+    }
+
+    window
+}
+
+#[test]
+fn every_stage_of_the_scan_passes_the_window_check() {
+    let settings = Settings::default();
+
+    for (stage, sights, is_wrong) in stages() {
+        let window = &mut scanning(&settings, Measure::like(1.0, 8.0, 17.0), (sights, is_wrong));
+        let checked = window.check();
+
+        assert!(window.lies_where("scan a vpn").is_some(), "{stage}");
+        assert!(checked.is_clean(), "{stage}:\n{checked}");
+    }
+}
+
+#[test]
+#[ignore = "needs a Vulkan device and writes pictures"]
+fn the_scan_is_drawn_in_every_stage() {
+    const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, grown) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        settings.text.size = grown;
+
+        for (stage, sights, is_wrong) in stages() {
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+            let mut window = scanning(&settings, measure, (sights, is_wrong));
+
+            window.waits(Duration::from_millis(400));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = PathBuf::from(INTO).join(format!("{look}-scan-{stage}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -698,6 +924,7 @@ fn measure_qr_reading_speed_at_720p_and_1080p() {
 
     let make_picture = |size: Size, with_code: bool| {
         let (wide, tall) = (size.width as usize, size.height as usize);
+
         let bytes = if with_code {
             let yuy2 = camera_yuy2_of(TUNNEL, size, 0.5, 8.0, true, false);
             let form = vde_stream::Form {

@@ -1114,7 +1114,10 @@ there. Nothing says beforehand that a hidden one is of that kind, so the person 
 only that is changed in what is kept. A wired connection with an account has no point in the air to be listed by, so it has a row of its own
 while a cable is in a port that nothing is joined on, and pressing it goes the same way. In the panel the row is on the page of the network, not on
 that of Wi-Fi, and a tile leads there while one waits. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
-and like lines are never run. One in a QR code is read from a picture, which is opened by the process that opens all pictures of strangers, and goes the same way. Shown as a
+and like lines are never run. One in a QR code is read from a picture, which is opened by the process that opens all pictures of strangers, and goes the same way. One
+held before the camera is read in the page itself (`pages/networks/scan.rs` on `vde-eye`): offered only while the camera portal says there is a camera, tried at most ten times a second on a thread apart
+and only on the newest picture, which costs 18 to 32% of a core while no code is found (`rqrr`, 1080p at half the size and 720p whole). The camera is let go of as a tunnel is read, and with Cancel, another page, a search, a
+hidden or closed window and the lock. Shown as a
 code for a phone it holds the private key, which is asked of NetworkManager for that alone. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
 asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
 only where it is sent none at all (`kept_tunnel.rs`). Of a saved OpenVPN tunnel the settings change its name, servers, port, protocol, user name and

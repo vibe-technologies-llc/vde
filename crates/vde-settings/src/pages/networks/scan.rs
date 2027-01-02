@@ -14,9 +14,7 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 use vde_core::Picture;
 use vde_eye::{Eye, Frame, Lensed, Order, Portal, Presence, Sight, Surroundings, preferred_mode};
-use vde_toolkit::{
-    Drawn, Element, Ground, Setting, Tone, in_a_card, render::Pages, widgets::Icon,
-};
+use vde_toolkit::{Drawn, Element, Ground, Setting, Tone, in_a_card, render::Pages, widgets::Icon};
 use vde_words::common;
 
 use super::{
@@ -326,9 +324,11 @@ impl Scanner {
         } else {
             let (icon, title) = match &self.stage {
                 Stage::Asking => (Icon::Camera, words::vpn_scan_asking().to_owned()),
+
                 Stage::Starting | Stage::Live => {
                     (Icon::Camera, words::vpn_scan_starting().to_owned())
                 }
+
                 Stage::Refused => (Icon::Prohibited, words::vpn_scan_refused().to_owned()),
                 Stage::Busy(Some(program)) => (Icon::Camera, words::vpn_scan_busy(program)),
                 Stage::Busy(None) => (Icon::Camera, words::vpn_scan_busy_other().to_owned()),
