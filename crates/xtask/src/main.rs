@@ -63,6 +63,7 @@ fn done() -> Result<()> {
         Task::KeysTest => keys::tested(),
         Task::Pack => pack::packed(program.first().map(String::as_str)),
         Task::PhonesAndroid => phones::built_for_android(),
+        Task::PhonesAndroidApp => phones::built_android_app(),
         Task::PhonesIos => phones::built_for_iphones(),
         Task::Emoji => emoji::made(program.first().map(String::as_str)),
         _ => Ok(()),

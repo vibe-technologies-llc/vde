@@ -21,7 +21,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
-- Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`; the app for Android in `phones/android`;
+- Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
@@ -295,8 +295,8 @@ either side sleeps or changes its network, and breaks off a file at the first hi
 
 In the order they are built:
 
-- [L] `phones/android`: the app, in CI with its tests in an emulator: pairing, files and links from the share sheet and back, the clipboard, notices that are mirrored, answered and put away,
-  what plays on the computer worked from the phone and the other way round, battery, ringing, a tile, and a line that holds while the phone lies there.
+- [S] `phones/android` on real phones: pairing by the camera, notices, media, ringing and the tile on phones of several makers, a line that holds while the phone lies there, and the first run of its job in CI.
+  So far it is tried in an emulator. A key to sign what is given out is made by whoever gives it out, and the build takes it from the surroundings.
 - [S] The line of `vde-tether` on real phones and a real Wi-Fi: how quick a file is on a phone's own processor and what it costs the battery (a gigabit is the aim), how soon it is back after a change of
   Wi-Fi and after a night asleep, and whether the computer is found over mDNS on phones of several makers. So far it is measured on one desktop, over the loopback.
 - [L] `phones/ios`: the app, in CI on a Mac with its tests in a simulator: pairing, files and links from the share sheet and back, the clipboard, what plays on the computer, battery, ringing.

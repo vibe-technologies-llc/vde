@@ -89,6 +89,38 @@ pub fn built_for_android() -> Result<()> {
     Ok(())
 }
 
+pub fn built_android_app() -> Result<()> {
+    built_for_android()?;
+
+    let sdk = android_sdk()?;
+    let project = Path::new(PHONES).join("android");
+    let gradlew = project.join("gradlew");
+
+    done(
+        "the Android app tests, lint and APK",
+        "gradlew",
+        Command::new(path::absolute(&gradlew).map_err(|source| Error::Read {
+            path: gradlew,
+            source,
+        })?)
+        .current_dir(&project)
+        .env("ANDROID_HOME", &sdk)
+        .args([
+            "testDebugUnitTest",
+            "lintDebug",
+            "assembleDebug",
+            "-PvdeSkipBridgeBuild=true",
+        ]),
+    )?;
+    println!(
+        "laid in {}",
+        project
+            .join("app/build/outputs/apk/debug/app-debug.apk")
+            .display()
+    );
+    Ok(())
+}
+
 pub fn built_for_iphones() -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(Error::NeedsAMac);

@@ -11,6 +11,7 @@ cargo xtask <task>
   phones  format check, clippy and tests of `phones/`, which is a workspace of its own
   phones-android the library of the apps for Android with its Kotlin, laid in
           `phones/target/android`; needs the NDK in the SDK that `ANDROID_HOME` names
+  phones-android-app builds the Android app APK and runs its unit tests and lint
   phones-ios the same for iPhones with its Swift, laid in `phones/target/ios`; needs a Mac
   nested  VDE in a window of the desktop you are in, with a home of its own and nothing of
           this machine but its GPU; `cargo xtask nested kwrite` opens a program in it.
@@ -47,6 +48,7 @@ pub enum Task {
     Test,
     Phones,
     PhonesAndroid,
+    PhonesAndroidApp,
     PhonesIos,
     Nested,
     Vm,
@@ -230,9 +232,12 @@ impl Task {
             Self::TrafficTest | Self::NfsTest => &[BUILD_THE_HELPER],
             Self::Pack => &[RELEASE],
 
-            Self::DrivesTest | Self::PhonesAndroid | Self::PhonesIos | Self::Emoji | Self::Help => {
-                &[]
-            }
+            Self::DrivesTest
+            | Self::PhonesAndroid
+            | Self::PhonesAndroidApp
+            | Self::PhonesIos
+            | Self::Emoji
+            | Self::Help => &[],
         }
     }
 }
@@ -250,6 +255,7 @@ pub fn parsed(words: impl IntoIterator<Item = String>) -> Result<Asked> {
         "test" => Task::Test,
         "phones" => Task::Phones,
         "phones-android" => Task::PhonesAndroid,
+        "phones-android-app" => Task::PhonesAndroidApp,
         "phones-ios" => Task::PhonesIos,
         "nested" => Task::Nested,
         "vm" => Task::Vm,
@@ -300,6 +306,7 @@ mod tests {
     fn a_task_is_named_by_one_word() {
         assert_eq!(typed("check").unwrap(), Task::Check);
         assert_eq!(typed("fmt").unwrap(), Task::Format);
+        assert_eq!(typed("phones-android-app").unwrap(), Task::PhonesAndroidApp);
 
         assert!(matches!(typed(""), Err(Error::NoTask)));
         assert!(matches!(typed("chekc"), Err(Error::UnknownTask { word }) if word == "chekc"));

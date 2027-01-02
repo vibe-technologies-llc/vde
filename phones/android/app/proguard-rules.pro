@@ -1,0 +1,6 @@
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class vde.bridge.** { *; }
+-keep class org.vde.phone.model.** { *; }
+-dontwarn java.awt.**
+-dontwarn com.sun.jna.**
