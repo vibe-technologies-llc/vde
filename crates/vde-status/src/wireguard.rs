@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 use crate::{
     address::{Address, Domain},
     around::{SETTINGS, SETTINGS_AT, kept},
+    blocking,
     network::MANAGER,
     served::{NotDone, answered},
     words, x25519,
@@ -229,6 +230,67 @@ impl WireGuard {
         reading.done(name)
     }
 
+    pub fn written(&self) -> Secret {
+        let listed = |all: &[Address]| {
+            all.iter()
+                .map(Address::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let dns: Vec<String> = self
+            .dns
+            .iter()
+            .map(IpAddr::to_string)
+            .chain(self.search.iter().map(|domain| domain.name().to_owned()))
+            .collect();
+        let mut lines = Secret::default();
+
+        let mut line = |parts: [&str; 3]| {
+            for part in parts.into_iter().chain(["\n"]) {
+                lines.push_str(part);
+            }
+        };
+
+        line(["[Interface]", "", ""]);
+        line(["PrivateKey", " = ", self.private_key.reveal()]);
+
+        if !self.addresses.is_empty() {
+            line(["Address", " = ", &listed(&self.addresses)]);
+        }
+
+        if !dns.is_empty() {
+            line(["DNS", " = ", &dns.join(", ")]);
+        }
+
+        if self.mtu > 0 {
+            line(["MTU", " = ", &self.mtu.to_string()]);
+        }
+
+        for peer in &self.peers {
+            line(["", "", ""]);
+            line(["[Peer]", "", ""]);
+            line(["PublicKey", " = ", peer.public_key.reveal()]);
+
+            if let Some(key) = &peer.preshared_key {
+                line(["PresharedKey", " = ", key.reveal()]);
+            }
+
+            if !peer.allowed.is_empty() {
+                line(["AllowedIPs", " = ", &listed(&peer.allowed)]);
+            }
+
+            if let Some(endpoint) = &peer.endpoint {
+                line(["Endpoint", " = ", endpoint]);
+            }
+
+            if peer.keepalive > 0 {
+                line(["PersistentKeepalive", " = ", &peer.keepalive.to_string()]);
+            }
+        }
+
+        lines
+    }
+
     pub fn add(self, told: impl FnOnce(Result<String, NotDone>) + Send + 'static) {
         thread::spawn(move || {
             told(block_on(async {
@@ -257,6 +319,7 @@ impl WireGuard {
             .await?
             .into_iter()
             .map(|kept| kept.interface)
+            .chain([blocking::INTERFACE.to_owned()])
             .collect();
         let interface = free_interface(&self.name, &taken);
 
@@ -271,7 +334,7 @@ impl WireGuard {
         Ok(self.name.clone())
     }
 
-    fn settings<'a>(
+    pub(crate) fn settings<'a>(
         &'a self,
         interface: &'a str,
     ) -> HashMap<&'static str, HashMap<&'static str, Variant<'a>>> {
@@ -663,7 +726,7 @@ fn encoded(bytes: &[u8; x25519::LONG]) -> Secret {
     text
 }
 
-fn decoded(text: &str) -> Option<Zeroizing<[u8; x25519::LONG]>> {
+pub(crate) fn decoded(text: &str) -> Option<Zeroizing<[u8; x25519::LONG]>> {
     const LONG: usize = 44;
 
     let text = text.as_bytes();
@@ -741,6 +804,19 @@ pub(crate) mod tests {
             Err(NotRead::Line { line, trouble }) => (line, trouble),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn what_is_written_for_another_device_reads_the_same() {
+        let text = format!(
+            "[Interface]\nPrivateKey = {PRIVATE}\nAddress = 10.8.0.2/32, fd08::2/128\n\
+             DNS = 10.8.0.1, corp.example\nMTU = 1380\n\n[Peer]\nPublicKey = {PEER}\n\
+             PresharedKey = {SHARED}\nAllowedIPs = 0.0.0.0/0, ::/0\n\
+             Endpoint = vpn.example.com:51820\nPersistentKeepalive = 25\n"
+        );
+        let read = WireGuard::parsed("office", &text).unwrap();
+
+        assert_eq!(read.written().reveal(), text);
     }
 
     #[test]

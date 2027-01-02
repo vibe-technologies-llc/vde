@@ -24,7 +24,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   further along. How fast a drive writes is measured in what is finished above, for Disks too.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun elsewhere: Settings → VPN with all its item says, far along; the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
+- Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
   the kernel's lockdown from System security; for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
@@ -343,10 +343,12 @@ The small ones come first, as they are of use soonest.
   enlarges what is under the pointer, moved by the arrows one pixel at a time, and the average of 3 by 3 or 5 by 5 by the wheel. Settled: the color is copied as it is picked, and no window opens but a bar where it was picked, which says so and
   goes at a click elsewhere. It unfolds to the color as hex, RGB, HSL, OKLCH and for CSS, each copied by a click, the contrast with another and what WCAG says of it, and the last ones picked. It is the color the program painted, not what
   the night light, HDR or the screen's profile made of it. One outside sRGB is told as such, and a window that hides from screenshots gives none and is named.
-- [M] Settings → VPN: a page of its own, for WireGuard, in place of some rows under Network. What is there stays: made by hand or from a file, its keys, servers and addresses. What is missing: a tunnel
-  by QR code, from a picture or the camera; whether it really works, told by the last handshake, what went each way and the address the world sees, rather than "connected" for a tunnel that answers nobody; nothing
-  past the tunnel while it is meant to be on, also as it drops and as the computer starts; programs and networks of the house left out of it or only they within; on by itself on strange Wi-Fi; several at once;
-  names asked only through it. In the panel one tile turns it on and chooses which. Its keys are given to the kernel by `vde-helper` where no NetworkManager runs.
+- [M] Programs left out of a tunnel of WireGuard, or only they within. The rules that block (`blocking.rs` of `vde-status`) go by mark and address and know no program. What a program starts under has
+  a cgroup of its own, and only nftables marks a packet by it, which takes root: so this is for `vde-helper`. It has to leave names alone too, as all of them are asked of one resolver.
+- [M] Tunnels of WireGuard where no NetworkManager runs: made, given their keys, and blocked for by `vde-helper`, over the netlink of the kernel. The page says now that there is no service.
+- [S] A tunnel of WireGuard by QR code held before the camera. From a picture it is read already.
+- [S] The block of a tunnel tried for weeks on a real computer: as it sleeps and wakes, from a dock to Wi-Fi, with providers whose servers change their address, with a hotel's sign-in page, and with `systemd-resolved` and without.
+  The tests in namespaces know a cable, one peer and a NetworkManager without a resolver of its own.
 - [M] `vde-fonts`: every installed font seen with words of one's own, by kind, language and what it can do, and two beside each other. All its letters with their names, found and copied; the axes of a variable one
   and its OpenType features tried live; its licence and who made it. Installed by opening a file, for the person without a password or for everybody, with a word where one is there twice or is broken. Put away for programs
   without being deleted, by a rule of fontconfig. Fonts from the network are not part of it. Settled: a page of lines, each a font with one's own words, which unfolds where it lies to its axes, letters and licence; one is pinned to the top and the others

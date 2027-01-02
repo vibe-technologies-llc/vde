@@ -383,6 +383,12 @@ pub struct Touchpad {
     pub rests_while_typing: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Vpn {
+    pub trusted: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Notifications {
@@ -732,6 +738,7 @@ pub struct Settings {
     pub pictures: Pictures,
     pub films: Films,
     pub sound: Sound,
+    pub vpn: Vpn,
     pub ease: Ease,
     pub session: Session,
     #[serde(rename = "settings")]
@@ -1511,6 +1518,7 @@ impl Default for Settings {
             pictures: Pictures::default(),
             films: Films::default(),
             sound: Sound::default(),
+            vpn: Vpn::default(),
             ease: Ease::default(),
             session: Session::default(),
             preferences: Preferences::default(),

@@ -21,12 +21,12 @@ use vde_password::{FingerForPolkit, People, SecurityKey};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Band, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Decided, Device,
-    Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel, KeyRack, Link,
-    ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Peer, Permission,
-    Player, Profile, Proxy, Radios, Saved, Scan, Security, Shape, SoftKey, SoftKeyMake,
-    Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel, Values, Way, WireGuard,
-    Wireless,
+    Address, Around, Band, Block, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Counts,
+    Decided, Device, Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
+    KeyRack, LeftOver, Link, ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined,
+    OpenVpn, Peer, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan, Security, Shape,
+    SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel,
+    TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -417,6 +417,7 @@ fn around() -> Around {
             Saved::unknown("Station", Medium::Wireless, false),
         ],
         in_use: vec![over_the_air(), cable],
+        ..Around::default()
     }
 }
 
@@ -436,6 +437,78 @@ fn a_tunnel(name: &str) -> Tunnel {
 
     tunnel.is_wireguard = true;
     tunnel
+}
+
+fn used(name: &str, change: impl FnOnce(&mut Tunnel)) -> Tunnel {
+    let mut tunnel = a_tunnel(name);
+
+    tunnel.takes_everything = true;
+    change(&mut tunnel);
+    tunnel
+}
+
+fn felt(name: &str, answer: TunnelAnswer) -> Message {
+    let pulse = Pulse {
+        answer,
+        all: match answer {
+            TunnelAnswer::NeverAnswered => Counts {
+                received: 0,
+                sent: 1_480,
+            },
+            _ => Counts {
+                received: 1_284_000_000,
+                sent: 96_300_000,
+            },
+        },
+        a_second: match answer {
+            TunnelAnswer::Works => Counts {
+                received: 2_400_000,
+                sent: 118_000,
+            },
+            _ => Counts::default(),
+        },
+        open_for: Some(Duration::from_secs(9_240)),
+    };
+
+    Message::Network(Asked::Felt([(name.to_owned(), pulse)].into()))
+}
+
+fn stands(answer: TunnelAnswer, blocks: bool) -> Vec<Message> {
+    let office = used("Office", |tunnel| {
+        tunnel.is_open = true;
+        tunnel.by_itself = true;
+        tunnel.block = blocks.then(|| Block::unknown(true, true));
+    });
+    let mut said = hears(Around {
+        tunnels: vec![office],
+        ..around()
+    });
+
+    said.push(felt("Office", answer));
+    said
+}
+
+fn blocking_tunnel(blocks: bool) -> Networks {
+    let mut read = KeptTunnel::unknown(
+        "Office",
+        Address::read("10.8.0.2/32").into_iter().collect(),
+        vec!["10.8.0.1".parse().unwrap()],
+        vec![KeptPeer {
+            public_key: "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=".to_owned(),
+            endpoint: "vpn.example.com:51820".to_owned(),
+            allowed: vec!["0.0.0.0/0".to_owned(), "::/0".to_owned()],
+            keepalive: 0,
+            has_a_preshared_key: false,
+        }],
+    );
+
+    read.takes_everything = true;
+    read.ways = Ways {
+        by_itself: blocks,
+        blocks,
+        lets_the_house_through: true,
+    };
+    Networks::changing(Changing::showing(a_tunnel("Office"), read))
 }
 
 fn kept_tunnel() -> Networks {
@@ -1048,21 +1121,6 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         (
-            "wished-tunnel",
-            || vec![Message::Networks(networks::Asked::Go(networks::Place::Vpn))],
-            None,
-        ),
-        (
-            "wished-tunnel-failed",
-            || {
-                vec![
-                    Message::Networks(networks::Asked::Go(networks::Place::Vpn)),
-                    Message::Network(Asked::TunnelNotTurned("Office".to_owned(), 1)),
-                ]
-            },
-            None,
-        ),
-        (
             "no-adapter",
             || {
                 hears(Around {
@@ -1126,24 +1184,6 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         (
-            "tunnels",
-            || vec![Message::Networks(networks::Asked::Go(networks::Place::Vpn))],
-            None,
-        ),
-        (
-            "no-tunnels",
-            || {
-                let mut said = hears(Around {
-                    tunnels: Vec::new(),
-                    ..around()
-                });
-
-                said.push(Message::Networks(networks::Asked::Go(networks::Place::Vpn)));
-                said
-            },
-            None,
-        ),
-        (
             "details",
             Vec::new,
             Some(|| Networks::showing(as_it_comes(), false)),
@@ -1191,24 +1231,6 @@ fn scenes() -> Vec<Scene> {
                     networks: vec![birch],
                     ..by_cable_only()
                 })
-            },
-            None,
-        ),
-        (
-            "tunnel-waits",
-            || {
-                let mut office = Tunnel::unknown("Office");
-
-                office.is_opening = true;
-                office.waits_for_the_person = true;
-
-                let mut said = hears(Around {
-                    tunnels: vec![office],
-                    ..around()
-                });
-
-                said.push(Message::Networks(networks::Asked::Go(networks::Place::Vpn)));
-                said
             },
             None,
         ),
@@ -1280,6 +1302,48 @@ fn scenes() -> Vec<Scene> {
             },
             Some(|| Networks::showing(profile(), false)),
         ),
+    ]
+}
+
+fn scenes_of_the_vpn() -> Vec<Scene> {
+    vec![
+        ("wished-tunnel", Vec::new, None),
+        (
+            "wished-tunnel-failed",
+            || {
+                vec![Message::Network(Asked::TunnelNotTurned(
+                    "Office".to_owned(),
+                    1,
+                ))]
+            },
+            None,
+        ),
+        ("tunnels", Vec::new, None),
+        (
+            "no-tunnels",
+            || {
+                hears(Around {
+                    tunnels: Vec::new(),
+                    ..around()
+                })
+            },
+            None,
+        ),
+        (
+            "tunnel-waits",
+            || {
+                let mut office = Tunnel::unknown("Office");
+
+                office.is_opening = true;
+                office.waits_for_the_person = true;
+
+                hears(Around {
+                    tunnels: vec![office],
+                    ..around()
+                })
+            },
+            None,
+        ),
         ("tunnel", Vec::new, Some(kept_tunnel)),
         ("openvpn", Vec::new, Some(kept_open_vpn)),
         (
@@ -1346,12 +1410,90 @@ fn scenes() -> Vec<Scene> {
             },
             None,
         ),
+        (
+            "many",
+            || {
+                let (name, in_arabic) = (
+                    "Regional office of the harbour authority, warehouse 14",
+                    "مكتب الميناء",
+                );
+                let mut all = vec![
+                    used(name, |_| {}),
+                    used("Home server", |tunnel| tunnel.by_itself = true),
+                    used(in_arabic, |_| {}),
+                    used("Lab", |_| {}),
+                    used("Cabin", |_| {}),
+                ];
+
+                all[1].is_open = true;
+                all[1].block = Some(Block::unknown(true, true));
+
+                let mut studio = Tunnel::unknown("Studio Nordlicht, files and printers only");
+
+                studio.is_openvpn = true;
+                all.push(studio);
+
+                let mut said = hears(Around {
+                    tunnels: all,
+                    ..around()
+                });
+
+                said.push(felt("Home server", TunnelAnswer::Works));
+                said
+            },
+            None,
+        ),
+        (
+            "silent",
+            || stands(TunnelAnswer::StoppedAnswering, false),
+            None,
+        ),
+        (
+            "left-over",
+            || {
+                hears(Around {
+                    left_over: vec![LeftOver::unknown("Office")],
+                    ..around()
+                })
+            },
+            None,
+        ),
+        (
+            "open",
+            || stands(TunnelAnswer::Works, true),
+            Some(|| blocking_tunnel(true)),
+        ),
+        (
+            "open-silent",
+            || stands(TunnelAnswer::NeverAnswered, true),
+            Some(|| blocking_tunnel(true)),
+        ),
+        (
+            "open-off",
+            || {
+                hears(Around {
+                    tunnels: vec![used("Office", |_| {})],
+                    ..around()
+                })
+            },
+            Some(|| blocking_tunnel(false)),
+        ),
+        (
+            "open-code",
+            || {
+                let picture = vde_core::Secret::of(wireguard().written().reveal());
+
+                vec![Message::Networks(networks::Asked::Shown(
+                    0,
+                    Ok(networks::qr::drawn(&picture)),
+                ))]
+            },
+            Some(|| blocking_tunnel(true)),
+        ),
     ]
 }
 
-#[test]
-#[ignore = "draws with a graphics card and is looked at by a person"]
-fn the_page_of_the_network_is_drawn_in_every_look() {
+fn is_drawn_in_every_look((page, called): (Page, &str), scenes: fn() -> Vec<Scene>) {
     fs::create_dir_all(INTO).unwrap();
 
     let renderer = Renderer::open_to_draw().unwrap();
@@ -1372,7 +1514,7 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
 
         for (scene, messages, networks) in scenes() {
             let mut app = SettingsApp {
-                page: Page::Network,
+                page,
                 settings: settings.clone(),
                 networks: networks.map(|made| made()).unwrap_or_default(),
                 ..SettingsApp::default()
@@ -1388,7 +1530,7 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
             let mut window = Offscreen::of(Drawing(app), &settings, measure);
             let height = match scene {
                 _ if scene.starts_with("vpn") => 900,
-                _ if scene.starts_with("tunnel") => 2000,
+                _ if scene.starts_with("tunnel") || scene.starts_with("open") => 2000,
                 _ => 1500,
             };
 
@@ -1411,14 +1553,26 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
                 window.says(message);
             }
 
-            window.waits(std::time::Duration::from_secs(2));
+            window.waits(Duration::from_secs(2));
 
             let pixels = window.pictured(&renderer).unwrap();
-            let path = Path::new(INTO).join(format!("{look}-network-{scene}.png"));
+            let path = Path::new(INTO).join(format!("{look}-{called}-{scene}.png"));
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
     }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_the_network_is_drawn_in_every_look() {
+    is_drawn_in_every_look((Page::Network, "network"), scenes);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_the_vpn_is_drawn_in_every_look() {
+    is_drawn_in_every_look((Page::Vpn, "vpn"), scenes_of_the_vpn);
 }
 
 fn a_city() -> Option<Place> {

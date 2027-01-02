@@ -26,7 +26,7 @@ use rustix::process::{Signal, set_parent_process_death_signal};
 use vde_core::{Chord, Key, Modifiers, Picture, Secret};
 use vde_password::Pam;
 use vde_programs::Dress;
-use vde_status::{Consent, Heard, Person, Reply, VpnSignIn, WebSignIn};
+use vde_status::{Consent, Heard, Person, Reply, VpnSignIn, WebSignIn, keep_the_tunnels};
 use vde_toolkit::{
     Answer, App, Area, Command, Desk, Drawn, Element, Emblem, Ground, Heeded, Input, Menus, Place,
     Plea, Post, Room, SecretTyping, Text, Tone,
@@ -756,6 +756,7 @@ fn done() -> Result<()> {
         vpn_secrets::InTheKeyring,
         WebSignIn::opened_by(this_program),
     );
+    keep_the_tunnels();
 
     for asked in asked {
         vde_toolkit::config::speak();

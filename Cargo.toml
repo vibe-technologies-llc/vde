@@ -175,6 +175,7 @@ png = { version = "0.18.1", default-features = false }
 pure-rust-locales = "0.8.2"
 pty-process = { version = "0.5.4", default-features = false }
 pulseaudio = { version = "0.3.2", default-features = false }
+qrcodegen = "1.8.0"
 regex = {
     version = "1.13.2",
     default-features = false,
@@ -182,6 +183,7 @@ regex = {
 }
 resvg = { version = "0.51.0", default-features = false }
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
+rqrr = { version = "0.12.0", default-features = false, features = ["std"] }
 rustix = {
     version = "1.1.7",
     default-features = false,

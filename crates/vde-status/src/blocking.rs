@@ -1,0 +1,520 @@
+use std::{
+    collections::HashMap,
+    env,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+};
+
+use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
+
+use crate::{
+    address::{Address, longest_prefix},
+    around::{ACTIVE, DEVICE, KEPT, SETTINGS, SETTINGS_AT, Settings, said_of},
+    network::{MANAGER, MANAGER_AT},
+    said::taken,
+    served::{NotDone, answered, called},
+    words,
+};
+
+pub(crate) const MARK: u32 = 0x5644;
+pub(crate) const BLOCKS_FOR: &str = "vde.blocks-for";
+pub(crate) const LETS_THE_HOUSE: &str = "vde.local-network";
+pub(crate) const STANDS_ASIDE_FOR: &str = "vde.stands-aside-for";
+pub(crate) const WHY: &str = "vde.stands-aside-because";
+pub(crate) const BEFORE_ALL_OTHERS: i32 = -200;
+const AS_LONG_AS_NOTHING_ELSE_ANSWERS: i32 = -100;
+const YES: &str = "yes";
+pub(crate) const INTERFACE: &str = "vde-guard";
+const EVERY_NAME: &str = "~";
+const MAIN: u32 = 254;
+
+pub(crate) type Made<'a> = HashMap<&'static str, HashMap<&'static str, Variant<'a>>>;
+
+type Rule = HashMap<&'static str, Variant<'static>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aside {
+    Trusted,
+    SigningIn,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Block {
+    pub is_up: bool,
+    pub lets_the_house_through: bool,
+    pub stands_aside: Option<Aside>,
+    pub(crate) kept: OwnedObjectPath,
+    pub(crate) active: Option<OwnedObjectPath>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Guard {
+    pub(crate) tunnel: String,
+    pub(crate) name: String,
+    pub(crate) mark: u32,
+    pub(crate) by_itself: bool,
+    pub(crate) lets_the_house_through: bool,
+    pub(crate) inside: Vec<Address>,
+    pub(crate) of_other_tunnels: Vec<Address>,
+}
+
+#[derive(Clone, Copy)]
+enum Family {
+    V4,
+    V6,
+}
+
+impl Aside {
+    pub(crate) const fn id(self) -> &'static str {
+        match self {
+            Self::Trusted => "trusted",
+            Self::SigningIn => "signing-in",
+        }
+    }
+
+    pub(crate) fn named(id: &str) -> Option<Self> {
+        [Self::Trusted, Self::SigningIn]
+            .into_iter()
+            .find(|aside| aside.id() == id)
+    }
+}
+
+impl Block {
+    pub fn unknown(is_up: bool, lets_the_house_through: bool) -> Self {
+        Self {
+            is_up,
+            lets_the_house_through,
+            ..Self::default()
+        }
+    }
+}
+
+impl Family {
+    const fn number(self) -> i32 {
+        const AF_INET: i32 = 2;
+        const AF_INET6: i32 = 10;
+
+        match self {
+            Self::V4 => AF_INET,
+            Self::V6 => AF_INET6,
+        }
+    }
+
+    const fn is_of(self, address: &Address) -> bool {
+        address.ip.is_ipv4() == matches!(self, Self::V4)
+    }
+
+    const fn of_the_guard(self) -> IpAddr {
+        match self {
+            Self::V4 => IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+            Self::V6 => IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+        }
+    }
+
+    const fn house(self) -> &'static [Address] {
+        const fn v4(a: u8, b: u8, prefix: u8) -> Address {
+            Address {
+                ip: IpAddr::V4(Ipv4Addr::new(a, b, 0, 0)),
+                prefix,
+            }
+        }
+
+        const fn v6(first: u16, prefix: u8) -> Address {
+            Address {
+                ip: IpAddr::V6(Ipv6Addr::new(first, 0, 0, 0, 0, 0, 0, 0)),
+                prefix,
+            }
+        }
+
+        const V4: &[Address] = &[
+            v4(10, 0, 8),
+            v4(172, 16, 12),
+            v4(192, 168, 16),
+            v4(169, 254, 16),
+        ];
+        const V6: &[Address] = &[v6(0xfc00, 7), v6(0xfe80, 10)];
+
+        match self {
+            Self::V4 => V4,
+            Self::V6 => V6,
+        }
+    }
+}
+
+impl Guard {
+    pub(crate) fn settings(&self) -> Made<'_> {
+        const MANUAL: &str = "manual";
+
+        let of_a_family = |family: Family| {
+            let own = family.of_the_guard();
+            let address: HashMap<&str, Variant<'_>> = HashMap::from([
+                ("address", Variant::from(own.to_string())),
+                ("prefix", Variant::from(u32::from(longest_prefix(own)))),
+            ]);
+            let mut settings = HashMap::from([
+                ("method", Variant::from(MANUAL)),
+                ("address-data", Variant::from(vec![address])),
+                ("routing-rules", Variant::from(self.rules(family))),
+                (
+                    "dns-priority",
+                    Variant::from(AS_LONG_AS_NOTHING_ELSE_ANSWERS),
+                ),
+            ]);
+
+            if let IpAddr::V4(own) = own {
+                let nobody = vec![u32::from_ne_bytes(own.octets())];
+
+                settings.insert("dns", Variant::from(nobody));
+                settings.insert("dns-search", Variant::from(vec![EVERY_NAME]));
+            }
+
+            settings
+        };
+        let house = if self.lets_the_house_through {
+            YES
+        } else {
+            "no"
+        };
+        let data = HashMap::from([(BLOCKS_FOR, self.tunnel.as_str()), (LETS_THE_HOUSE, house)]);
+        let connection = HashMap::from([
+            ("id", Variant::from(words::vpn_guard_of(&self.name))),
+            ("type", Variant::from("dummy")),
+            ("interface-name", Variant::from(INTERFACE)),
+            ("autoconnect", Variant::from(self.by_itself)),
+        ]);
+
+        HashMap::from([
+            ("connection", connection),
+            ("dummy", HashMap::new()),
+            ("ipv4", of_a_family(Family::V4)),
+            ("ipv6", of_a_family(Family::V6)),
+            ("user", HashMap::from([("data", Variant::from(data))])),
+        ])
+    }
+
+    fn rules(&self, family: Family) -> Vec<Rule> {
+        const WHAT_IS_SEALED: u32 = 4400;
+        const INSIDE: u32 = 4401;
+        const NAMES: u32 = 4402;
+        const NEVER_BESIDE_IT: u32 = 4403;
+        const NEARBY: u32 = 4404;
+        const ALL: u32 = 4405;
+        const NOTHING_ELSE: u32 = 4406;
+        const TCP: u8 = 6;
+        const UDP: u8 = 17;
+        const DNS: u16 = 53;
+        const DNS_OVER_TLS: u16 = 853;
+        const UNREACHABLE: u8 = 7;
+        const WHOLE_MARK: u32 = u32::MAX;
+
+        let rule = |priority: u32, more: Vec<(&'static str, Variant<'static>)>| -> Rule {
+            [
+                ("family", Variant::from(family.number())),
+                ("priority", Variant::from(priority)),
+            ]
+            .into_iter()
+            .chain(more)
+            .collect()
+        };
+        let to = |address: &Address| {
+            [
+                ("to", Variant::from(address.network().ip.to_string())),
+                ("to-len", Variant::from(address.prefix)),
+            ]
+        };
+        let mine = || ("table", Variant::from(self.mark));
+        let main = || ("table", Variant::from(MAIN));
+
+        let sealed = vec![
+            ("fwmark", Variant::from(self.mark)),
+            ("fwmask", Variant::from(WHOLE_MARK)),
+            main(),
+        ];
+        let nowhere = || ("action", Variant::from(UNREACHABLE));
+        let inside = || {
+            self.inside
+                .iter()
+                .filter(|address| family.is_of(address))
+                .map(to)
+        };
+        let names = || {
+            [
+                (UDP, DNS),
+                (TCP, DNS),
+                (UDP, DNS_OVER_TLS),
+                (TCP, DNS_OVER_TLS),
+            ]
+            .map(|(protocol, port)| {
+                [
+                    ("ipproto", Variant::from(protocol)),
+                    ("dport-start", Variant::from(port)),
+                    ("dport-end", Variant::from(port)),
+                ]
+            })
+            .into_iter()
+        };
+
+        let through_it = inside()
+            .map(|to| rule(INSIDE, to.into_iter().chain([mine()]).collect()))
+            .chain(names().map(|of| rule(NAMES, of.into_iter().chain([mine()]).collect())));
+        let or_not_at_all = inside()
+            .map(|to| to.to_vec())
+            .chain(names().map(|of| of.to_vec()))
+            .map(|what| {
+                rule(
+                    NEVER_BESIDE_IT,
+                    what.into_iter().chain([nowhere()]).collect(),
+                )
+            });
+
+        let house: &[Address] = if self.lets_the_house_through {
+            family.house()
+        } else {
+            &[]
+        };
+        let nearby = self
+            .of_other_tunnels
+            .iter()
+            .filter(|address| family.is_of(address))
+            .chain(house)
+            .map(|address| {
+                let only_what_is_named = ("suppress-prefixlength", Variant::from(0_i32));
+
+                rule(
+                    NEARBY,
+                    to(address)
+                        .into_iter()
+                        .chain([main(), only_what_is_named])
+                        .collect(),
+                )
+            });
+
+        [rule(WHAT_IS_SEALED, sealed)]
+            .into_iter()
+            .chain(through_it)
+            .chain(or_not_at_all)
+            .chain(nearby)
+            .chain([rule(ALL, vec![mine()]), rule(NOTHING_ELSE, vec![nowhere()])])
+            .collect()
+    }
+
+    pub(crate) async fn added_over(
+        &self,
+        connection: &Connection,
+    ) -> Result<OwnedObjectPath, NotDone> {
+        answered(
+            connection,
+            (MANAGER, SETTINGS_AT, SETTINGS),
+            "AddConnection",
+            &(self.settings(),),
+        )
+        .await?
+        .ok_or(NotDone::NoService)
+    }
+
+    pub(crate) async fn written_over(
+        &self,
+        connection: &Connection,
+        block: &Block,
+    ) -> Result<(), NotDone> {
+        const TO_DISK: u32 = 1;
+
+        let nothing: HashMap<&str, Variant<'_>> = HashMap::new();
+        let before: Settings = answered(
+            connection,
+            (MANAGER, block.kept.as_str(), KEPT),
+            "GetSettings",
+            &(),
+        )
+        .await?
+        .ok_or(NotDone::NoService)?;
+        let mut settings = self.settings();
+
+        if let Some(uuid) = before
+            .get("connection")
+            .and_then(|about| about.get("uuid"))
+            .and_then(|uuid| String::try_from(uuid.clone()).ok())
+            && let Some(about) = settings.get_mut("connection")
+        {
+            about.insert("uuid", Variant::from(uuid));
+        }
+
+        answered::<_, HashMap<String, OwnedVariant>>(
+            connection,
+            (MANAGER, block.kept.as_str(), KEPT),
+            "Update2",
+            &(settings, TO_DISK, nothing),
+        )
+        .await?;
+
+        if let Some(active) = &block.active {
+            applied_again(connection, active).await?;
+        }
+
+        Ok(())
+    }
+}
+
+pub(crate) struct Opening {
+    active: OwnedObjectPath,
+}
+
+impl Opening {
+    pub(crate) async fn made_over(
+        connection: &Connection,
+        tunnel: &str,
+        why: Aside,
+    ) -> Result<Self, NotDone> {
+        let nowhere = ObjectPath::try_from("/")?;
+        let off = || HashMap::from([("method", Variant::from("disabled"))]);
+        let data = HashMap::from([(STANDS_ASIDE_FOR, tunnel), (WHY, why.id())]);
+
+        let mut about = HashMap::from([
+            ("id", Variant::from(words::vpn_guard_stands_aside())),
+            ("type", Variant::from("dummy")),
+            ("interface-name", Variant::from(INTERFACE)),
+            ("autoconnect", Variant::from(false)),
+        ]);
+
+        if let Ok(person) = env::var("USER") {
+            let only_this_person = format!("user:{person}:");
+
+            about.insert("permissions", Variant::from(vec![only_this_person]));
+        }
+
+        let settings: Made<'_> = HashMap::from([
+            ("connection", about),
+            ("dummy", HashMap::new()),
+            ("ipv4", off()),
+            ("ipv6", off()),
+            ("user", HashMap::from([("data", Variant::from(data))])),
+        ]);
+        let only_as_long_as_we_live = HashMap::from([
+            ("persist", Variant::from("volatile")),
+            ("bind-activation", Variant::from("dbus-client")),
+        ]);
+
+        let made = answered::<
+            _,
+            (
+                OwnedObjectPath,
+                OwnedObjectPath,
+                HashMap<String, OwnedVariant>,
+            ),
+        >(
+            connection,
+            (MANAGER, MANAGER_AT, MANAGER),
+            "AddAndActivateConnection2",
+            &(settings, &nowhere, &nowhere, only_as_long_as_we_live),
+        )
+        .await?;
+        let (_, active, _) = made.ok_or(NotDone::NoService)?;
+
+        Ok(Self { active })
+    }
+
+    pub(crate) async fn stands(&self, connection: &Connection) -> bool {
+        const ACTIVATED: u32 = 2;
+
+        said_of(connection, &self.active, ACTIVE)
+            .await
+            .is_ok_and(|said| taken::<u32>(&said, "State").is_some_and(|state| state <= ACTIVATED))
+    }
+}
+
+async fn applied_again(connection: &Connection, active: &OwnedObjectPath) -> Result<(), NotDone> {
+    const WHATEVER_IS_APPLIED: u64 = 0;
+    const NO_FLAGS: u32 = 0;
+
+    let said = said_of(connection, active, ACTIVE).await?;
+    let devices: Vec<OwnedObjectPath> = taken(&said, "Devices").unwrap_or_default();
+
+    for device in devices {
+        let as_it_is_kept: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::new();
+
+        called(
+            connection,
+            (MANAGER, device.as_str(), DEVICE),
+            "Reapply",
+            &(as_it_is_kept, WHATEVER_IS_APPLIED, NO_FLAGS),
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+pub(crate) fn lets_the_house_through(data: &HashMap<String, String>) -> bool {
+    data.get(LETS_THE_HOUSE).is_some_and(|said| said == YES)
+}
+
+#[cfg(test)]
+mod tests {
+    use zbus::Variant;
+
+    use super::{Family, Guard, MARK, Rule};
+    use crate::address::Address;
+
+    fn guard(lets_the_house_through: bool) -> Guard {
+        Guard {
+            tunnel: "office".to_owned(),
+            name: "Office".to_owned(),
+            mark: MARK,
+            by_itself: true,
+            lets_the_house_through,
+            inside: Address::read("10.8.0.1/32").into_iter().collect(),
+            of_other_tunnels: Address::read("10.9.0.0/16").into_iter().collect(),
+        }
+    }
+
+    fn priority(rule: &Rule) -> u32 {
+        match rule["priority"] {
+            Variant::U32(priority) => priority,
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn whatever_finds_no_way_through_the_tunnel_ends_at_the_last_rule() {
+        for family in [Family::V4, Family::V6] {
+            let rules = guard(true).rules(family);
+            let last = rules.last().unwrap();
+
+            assert!(rules.iter().map(priority).is_sorted());
+            assert_eq!(last["action"], Variant::from(7_u8));
+            assert!(!last.contains_key("to") && !last.contains_key("fwmark"));
+        }
+    }
+
+    #[test]
+    fn names_end_before_the_house_is_let_through() {
+        let rules = guard(true).rules(Family::V4);
+        let ends: Vec<u32> = rules
+            .iter()
+            .filter(|rule| rule.contains_key("action") && rule.contains_key("dport-start"))
+            .map(priority)
+            .collect();
+        let house = rules
+            .iter()
+            .filter(|rule| rule.contains_key("suppress-prefixlength"))
+            .map(priority)
+            .min();
+
+        assert_eq!(ends.len(), 4);
+        assert!(ends.into_iter().max() < house);
+    }
+
+    #[test]
+    fn the_house_and_the_other_tunnels_are_reached_only_by_a_route_of_their_own() {
+        let nearby = |guard: Guard| {
+            guard
+                .rules(Family::V4)
+                .into_iter()
+                .filter(|rule| rule.contains_key("suppress-prefixlength"))
+                .map(|rule| rule["to"].to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(nearby(guard(false)).len(), 1);
+        assert_eq!(nearby(guard(true)).len(), 5);
+    }
+}

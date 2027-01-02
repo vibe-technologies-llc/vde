@@ -10,8 +10,9 @@ use std::{
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use vde_core::Secret;
-use vde_status::{Around, InUse, Link, Lock, Nearby, Network, NotJoined, Tunnel};
+use vde_status::{Around, InUse, Link, Lock, Nearby, Network, NotJoined, Pulse, Pulses, Tunnel};
 use vde_toolkit::{
     Awaited, Element, Ground, Menus, Password, Post, Quick, Room, Row, RowEnd, SecretTyping,
     Ticked, Title, Tone,
@@ -23,6 +24,7 @@ use vde_words::common;
 use crate::{
     joining::{Field, Form, Told, can_be_a_password},
     shared::{blank, framed, opened, said, small, under_the_name},
+    vpn::Standing,
     words,
 };
 
@@ -31,6 +33,7 @@ const PATIENCE_WITH_A_TUNNEL: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug)]
 pub enum Asked {
     Heard(Option<Around>),
+    Felt(HashMap<String, Pulse>),
     Turn(bool),
     Join(Box<Nearby>),
     Leave(Box<Nearby>),
@@ -53,6 +56,8 @@ pub enum Asked {
     NotTurned(u64, String),
     TunnelNotTurned(String, u64),
     TunnelTurned(String, bool),
+    LetThePersonSignIn(Box<Tunnel>),
+    LookUpTheServerAgain(Box<Tunnel>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,8 +90,16 @@ struct Going {
 }
 
 #[derive(Debug, Default)]
+struct Feeling {
+    tunnels: Option<Vec<Tunnel>>,
+    pulses: Pulses,
+}
+
+#[derive(Debug, Default)]
 pub struct Air {
     around: Option<Around>,
+    feeling: Arc<Mutex<Feeling>>,
+    felt: HashMap<String, Pulse>,
     is_open: Arc<AtomicBool>,
     asks: Option<Nearby>,
     password: Secret,
@@ -140,8 +153,47 @@ impl Air {
 
         self.is_open.store(false, Ordering::Relaxed);
         self.is_open = Arc::clone(&is_open);
+        self.feel(&is_open, &post);
+
+        let feeling = Arc::clone(&self.feeling);
+
         Around::watched(Arc::new(AtomicBool::new(looks)), move |around| {
+            feeling.lock().tunnels = around.as_ref().map(|around| around.tunnels.clone());
             is_open.load(Ordering::Relaxed) && post.send(M::from(Asked::Heard(around)))
+        });
+    }
+
+    fn feel<M: From<Asked> + Send + 'static>(&self, is_open: &Arc<AtomicBool>, post: &Post<M>) {
+        const LOOKS_EVERY: Duration = Duration::from_secs(1);
+        const UNTIL_ANYTHING_IS_KNOWN: Duration = Duration::from_millis(100);
+
+        let (feeling, is_open, post) =
+            (Arc::clone(&self.feeling), Arc::clone(is_open), post.clone());
+
+        thread::spawn(move || {
+            let mut last = HashMap::new();
+
+            while is_open.load(Ordering::Relaxed) {
+                let felt = {
+                    let Feeling { tunnels, pulses } = &mut *feeling.lock();
+
+                    tunnels.as_ref().map(|tunnels| pulses.look(tunnels))
+                };
+                let waits = match felt {
+                    Some(_) => LOOKS_EVERY,
+                    None => UNTIL_ANYTHING_IS_KNOWN,
+                };
+
+                if let Some(felt) = felt.filter(|felt| *felt != last) {
+                    last.clone_from(&felt);
+
+                    if !post.send(M::from(Asked::Felt(felt))) {
+                        return;
+                    }
+                }
+
+                thread::sleep(waits);
+            }
         });
     }
 
@@ -181,6 +233,7 @@ impl Air {
     pub fn take<M: From<Asked> + Send + 'static>(&mut self, asked: Asked, post: &Post<M>) {
         match asked {
             Asked::Heard(around) => self.heard(around),
+            Asked::Felt(felt) => self.felt = felt,
             Asked::Turn(is_on) => self.turn_the_wifi(is_on, post),
 
             Asked::NotTurned(attempt, why) => {
@@ -244,6 +297,20 @@ impl Air {
             Asked::Typed(password) => self.password = password,
 
             Asked::Turned(tunnel) => self.turn_a_tunnel(*tunnel, post),
+
+            Asked::LetThePersonSignIn(tunnel) => {
+                const LONG_ENOUGH: Duration = Duration::from_secs(5 * 60);
+
+                if let Some(ended) = self.begins_with(&tunnel, false, post) {
+                    tunnel.let_the_person_sign_in(LONG_ENOUGH, ended);
+                }
+            }
+
+            Asked::LookUpTheServerAgain(tunnel) => {
+                if let Some(ended) = self.begins_with(&tunnel, true, post) {
+                    tunnel.look_up_the_server_again(ended);
+                }
+            }
 
             Asked::JoinByItself(joins) => {
                 if let Some(nearby) = &mut self.asks {
@@ -362,6 +429,21 @@ impl Air {
         begun_elsewhere
     }
 
+    pub fn standing(&self, tunnel: &Tunnel) -> Option<Standing> {
+        let is_trusted_here = self.around.as_ref().is_some_and(|around| around.is_trusted);
+
+        Standing::of(
+            tunnel,
+            &self.tunnel(&tunnel.name),
+            self.pulse(&tunnel.name),
+            is_trusted_here,
+        )
+    }
+
+    pub fn pulse(&self, name: &str) -> Option<&Pulse> {
+        self.felt.get(name)
+    }
+
     pub fn waits_for_the_person(&self, name: &str) -> bool {
         self.tunnel_around(name)
             .is_some_and(|tunnel| tunnel.waits_for_the_person)
@@ -457,7 +539,11 @@ impl Air {
                 };
 
                 if !tunnel.is_opening {
-                    awaited.hear(tunnel.is_open);
+                    awaited.hear(if awaited.is_on(tunnel.is_on()) {
+                        tunnel.is_open
+                    } else {
+                        tunnel.is_on()
+                    });
                 }
 
                 awaited.is_working() || awaited.failed().is_some()
@@ -489,12 +575,23 @@ impl Air {
 
     fn turn_a_tunnel<M: From<Asked> + Send + 'static>(&mut self, tunnel: Tunnel, post: &Post<M>) {
         let opens = !tunnel.is_turned_on();
-        let awaited = self.tunnels.entry(tunnel.name.clone()).or_default();
 
+        if let Some(ended) = self.begins_with(&tunnel, opens, post) {
+            tunnel.open_or_close(ended);
+        }
+    }
+
+    fn begins_with<M: From<Asked> + Send + 'static>(
+        &mut self,
+        tunnel: &Tunnel,
+        opens: bool,
+        post: &Post<M>,
+    ) -> Option<impl FnOnce(Result<(), NotJoined>) + Send + 'static + use<M>> {
+        let awaited = self.tunnels.entry(tunnel.name.clone()).or_default();
         let is_called_off = !opens && awaited.is_on(false);
 
         if awaited.is_working() && !is_called_off {
-            return;
+            return None;
         }
 
         let (says, tells) = (post.clone(), post.clone());
@@ -507,7 +604,7 @@ impl Air {
                 says.send(M::from(Asked::TunnelNotTurned(name, attempt)));
             });
 
-        tunnel.open_or_close(move |done| {
+        Some(move |done: Result<(), NotJoined>| {
             let asked = match done {
                 Ok(()) => Asked::TunnelTurned(called, opens),
 
@@ -519,7 +616,7 @@ impl Air {
             };
 
             tells.send(M::from(asked));
-        });
+        })
     }
 
     fn ask_for(&mut self, nearby: Option<Nearby>) {
@@ -679,13 +776,35 @@ impl Air {
         framed(parts, words::network_settings(), settings)
     }
 
+    pub fn tunnel_of_the_tile(&self) -> Option<&Tunnel> {
+        let tunnels = &self.around.as_ref()?.tunnels;
+        let is_working = |tunnel: &&Tunnel| self.tunnel(&tunnel.name).is_working();
+        let used_last = || {
+            tunnels
+                .iter()
+                .filter(|tunnel| tunnel.last_used > 0 || tunnels.len() == 1)
+                .max_by_key(|tunnel| tunnel.last_used)
+        };
+
+        tunnels
+            .iter()
+            .find(is_working)
+            .or_else(|| tunnels.iter().find(|tunnel| tunnel.is_on()))
+            .or_else(used_last)
+    }
+
     pub fn tunnels_page<M: Clone + From<Asked> + 'static>(
         &self,
         network: Option<&Network>,
-        name: &str,
+        is_of_the_cable_too: bool,
         back: M,
         settings: M,
     ) -> Element<M> {
+        let (name, leads_to) = if is_of_the_cable_too {
+            (common::network(), words::network_settings())
+        } else {
+            ("VPN", words::vpn_settings())
+        };
         let title = Title {
             name: name.to_owned(),
             back: Some(back),
@@ -707,26 +826,24 @@ impl Air {
 
         parts.extend(tunnels.map(|tunnel| {
             let awaited = self.tunnel(&tunnel.name);
-            let is_open = awaited.is_on(tunnel.is_open);
-            let icon = if is_open {
+            let is_on = awaited.is_on(tunnel.is_on());
+            let icon = if is_on {
                 Icon::Shield
             } else {
                 Icon::Unshielded
             };
-
-            let about = match (awaited.is_working(), is_open) {
-                (true, true) if tunnel.waits_for_the_person => words::waiting_for_sign_in(),
-                (true, true) => words::connecting(),
-                (true, false) => words::disconnecting(),
-                (false, true) => words::connected(),
-                (false, false) => "",
+            let (about, about_tone) = match self.standing(tunnel) {
+                Some(standing) if standing.tone == Tone::Accent => (standing.told, Tone::Faint),
+                Some(standing) => (standing.told, standing.tone),
+                None => ("", Tone::Faint),
             };
             let turned = M::from(Asked::Turned(Box::new(tunnel.clone())));
 
             Quick::Row(Row {
                 about: about.to_owned(),
-                is_chosen: is_open,
-                end: awaited.end_of_a_row(tunnel.is_open, turned),
+                about_tone,
+                is_chosen: is_on,
+                end: awaited.end_of_a_row(tunnel.is_on(), turned),
                 ..Row::of(icon, &tunnel.name)
             })
             .into()
@@ -756,7 +873,7 @@ impl Air {
             parts.push(said(words::not_connected(), Tone::Faint));
         }
 
-        framed(parts, words::network_settings(), settings)
+        framed(parts, leads_to, settings)
     }
 
     pub fn has_a_cable_waiting(&self) -> bool {
@@ -1586,8 +1703,7 @@ mod tests {
 
         let network = vde_status::Network::default();
         let of_the_air = air.page(Some(&network), Asked::NotNow, Asked::NotNow);
-        let of_the_network =
-            air.tunnels_page(Some(&network), "Network", Asked::NotNow, Asked::NotNow);
+        let of_the_network = air.tunnels_page(Some(&network), true, Asked::NotNow, Asked::NotNow);
 
         assert!(!has_a_row(&of_the_air, "Desk"));
         assert!(has_a_row(&of_the_network, "Desk"));

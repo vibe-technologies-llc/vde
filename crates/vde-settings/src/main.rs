@@ -524,7 +524,7 @@ impl SettingsApp {
 
     fn goes_back(&self) -> Option<Message> {
         match self.page {
-            Page::Network => self.networks.goes_back(self.connections.air()),
+            Page::Network | Page::Vpn => self.networks.goes_back(self.connections.air()),
             Page::Sound => self.quality.goes_back(),
             _ => None,
         }

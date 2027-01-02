@@ -1,5 +1,6 @@
+use vde_config::Page;
 use vde_connections::network::{self, Air};
-use vde_status::{Around, Band, InUse, Medium, Security, Through, Tunnel};
+use vde_status::{Around, Band, InUse, Medium, Security, Through};
 use vde_toolkit::{
     Element, Room, Tone,
     in_a_card::{self, CardRow},
@@ -293,7 +294,9 @@ fn further(app: &SettingsApp, around: &Around) -> Vec<Row> {
         let (name, about) = (words::network_saved(), words::network_count(saved));
         let parts = vec![in_a_card::small_sign(Icon::Right, Tone::Faint)];
 
-        rows.push(deeper((Icon::Save, name, &about), parts, Place::Saved));
+        let means = Message::Networks(Asked::Go(Place::Saved));
+
+        rows.push(deeper((Icon::Save, name, &about), parts, means));
     }
 
     let names: Vec<&str> = around
@@ -307,42 +310,33 @@ fn further(app: &SettingsApp, around: &Around) -> Vec<Row> {
         names.join(", ")
     };
 
-    let awaited = |tunnel: &Tunnel| app.connections.tunnel(&tunnel.name);
-    let is_open = around
-        .tunnels
-        .iter()
-        .any(|tunnel| awaited(tunnel).is_on(tunnel.is_open));
-    let working = around
-        .tunnels
-        .iter()
-        .find_map(|tunnel| awaited(tunnel).word());
+    let air = app.connections.air();
+    let used = air
+        .tunnel_of_the_tile()
+        .and_then(|tunnel| air.standing(tunnel));
+    let (sign, tone) = match used {
+        Some(standing) => (Icon::Shield, standing.tone),
+        None => (Icon::Unshielded, Tone::Faint),
+    };
 
-    let told = match (app.connections.tunnel_failed(), is_open) {
-        _ if working.is_some() => working.map(|word| (word, Tone::Faint)),
-        (Some(_), false) => Some((words::network_not_connected(), Tone::Danger)),
-        (_, true) => Some((common::on(), Tone::Accent)),
-        (None, false) if names.is_empty() => None,
-        (None, false) => Some((common::off(), Tone::Faint)),
-    };
-    let sign = if is_open {
-        Icon::Shield
-    } else {
-        Icon::Unshielded
-    };
-    let parts = told
-        .map(|(told, tone)| Element::toned(told, tone))
+    let parts = used
+        .map(|standing| Element::toned(standing.told, tone))
         .into_iter()
         .chain([in_a_card::small_sign(Icon::Right, Tone::Faint)])
         .collect();
 
-    rows.push(deeper((sign, "VPN", &about), parts, Place::Vpn));
+    rows.push(deeper(
+        (sign, "VPN", &about),
+        parts,
+        Message::Turn(Page::Vpn),
+    ));
     rows
 }
 
 fn deeper(
     (sign, name, about): (Icon, &str, &str),
     ends: Vec<Element<Message>>,
-    place: Place,
+    means: Message,
 ) -> Row {
     let parts = [
         in_a_card::sign(sign, Tone::Faint),
@@ -354,7 +348,7 @@ fn deeper(
     let row = CardRow {
         least: CardRow::<Message>::TWO_LINES,
         named: Some(name.to_owned()),
-        means: Some(Message::Networks(Asked::Go(place))),
+        means: Some(means),
         ..CardRow::of(format!("to {name}"), parts)
     };
 

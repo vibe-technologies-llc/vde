@@ -35,6 +35,38 @@ impl Address {
             .ok()
             .filter(|prefix| *prefix <= longest_prefix(ip))
     }
+
+    pub fn network(&self) -> Self {
+        let beyond = u32::from(longest_prefix(self.ip) - self.prefix);
+
+        let ip = match self.ip {
+            IpAddr::V4(ip) => {
+                let kept = u32::MAX.checked_shl(beyond).unwrap_or(0);
+
+                IpAddr::V4((u32::from(ip) & kept).into())
+            }
+
+            IpAddr::V6(ip) => {
+                let kept = u128::MAX.checked_shl(beyond).unwrap_or(0);
+
+                IpAddr::V6((u128::from(ip) & kept).into())
+            }
+        };
+
+        Self {
+            ip,
+            prefix: self.prefix,
+        }
+    }
+
+    pub fn holds(&self, ip: IpAddr) -> bool {
+        let other = Self {
+            ip,
+            prefix: self.prefix.min(longest_prefix(ip)),
+        };
+
+        ip.is_ipv4() == self.ip.is_ipv4() && other.network() == self.network()
+    }
 }
 
 impl fmt::Display for Address {
@@ -122,6 +154,20 @@ mod tests {
         ] {
             assert_eq!(shown(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_network_holds_what_begins_the_way_it_does() {
+        let of = |text: &str| Address::read(text).unwrap();
+        let holds = |network: &str, ip: &str| of(network).holds(ip.parse().unwrap());
+
+        assert_eq!(of("10.8.3.7/16").network(), of("10.8.0.0/16"));
+        assert_eq!(of("fd08::7/64").network(), of("fd08::/64"));
+        assert_eq!(of("10.8.3.7/0").network(), of("0.0.0.0/0"));
+        assert!(holds("10.8.0.0/16", "10.8.200.1"));
+        assert!(!holds("10.8.0.0/16", "10.9.0.1"));
+        assert!(holds("0.0.0.0/0", "203.0.113.5"));
+        assert!(!holds("0.0.0.0/0", "2001:db8::1"));
     }
 
     #[test]

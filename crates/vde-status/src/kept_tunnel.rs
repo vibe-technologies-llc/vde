@@ -1,25 +1,31 @@
 use std::{collections::HashMap, net::IpAddr, thread};
 
+use vde_core::Secret;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant, block_on};
 
 use crate::{
-    address::Address,
-    around::{KEPT, Settings, Tunnel},
+    address::{Address, Domain, longest_prefix},
+    around::{
+        KEPT, NotJoined, Settings, Tunnel, allowed_in, own_and_dns, takes_everything, tunnels,
+    },
+    blocking::{Guard, MARK},
     network::MANAGER,
-    profile::{address_in, addresses_of, put, put_the_addresses, put_the_servers, servers_of},
+    pins,
+    profile::{put, put_the_addresses, put_the_servers},
     said::{Said, taken},
-    served::{NotDone, answered},
-    wireguard::Key,
+    served::{NotDone, answered, called},
+    wireguard::{Key, Peer, WireGuard},
+    words,
 };
 
 const CONNECTION: &str = "connection";
-const WIREGUARD: &str = "wireguard";
+pub(crate) const WIREGUARD: &str = "wireguard";
 const PRIVATE_KEY: &str = "private-key";
-const PEERS: &str = "peers";
-const PUBLIC_KEY: &str = "public-key";
+pub(crate) const PEERS: &str = "peers";
+pub(crate) const PUBLIC_KEY: &str = "public-key";
 const PRESHARED_KEY: &str = "preshared-key";
 const PRESHARED_FLAGS: &str = "preshared-key-flags";
-const ENDPOINT: &str = "endpoint";
+pub(crate) const ENDPOINT: &str = "endpoint";
 const ALLOWED: &str = "allowed-ips";
 const KEEPALIVE: &str = "persistent-keepalive";
 const LISTEN_PORT: &str = "listen-port";
@@ -27,7 +33,7 @@ const MTU: &str = "mtu";
 const DNS: &str = "dns";
 const DNS_DATA: &str = "dns-data";
 const DNS_SEARCH: &str = "dns-search";
-const EVERY_NAME: &str = "~";
+pub(crate) const EVERY_NAME: &str = "~";
 
 type Peers = Vec<Said>;
 
@@ -49,7 +55,46 @@ pub struct KeptTunnel {
     pub peers: Vec<KeptPeer>,
     pub listen_port: u16,
     pub mtu: u16,
+    pub ways: Ways,
+    pub takes_everything: bool,
     kept: OwnedObjectPath,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ways {
+    pub by_itself: bool,
+    pub blocks: bool,
+    pub lets_the_house_through: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NotKept {
+    #[error(transparent)]
+    NotDone(#[from] NotDone),
+    #[error(transparent)]
+    NotJoined(#[from] NotJoined),
+    #[error("{}", words::vpn_server_not_found(.name))]
+    ServerNotFound { name: String },
+    #[error("{}", words::vpn_block_needs_everything())]
+    TakesNotEverything,
+    #[error("{}", words::vpn_block_needs_dns())]
+    NamesNoDns,
+}
+
+impl Default for Ways {
+    fn default() -> Self {
+        Self {
+            by_itself: false,
+            blocks: false,
+            lets_the_house_through: true,
+        }
+    }
+}
+
+impl From<zbus::Error> for NotKept {
+    fn from(source: zbus::Error) -> Self {
+        Self::NotDone(source.into())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,7 +142,19 @@ impl KeptTunnel {
             peers,
             listen_port: 0,
             mtu: 0,
+            ways: Ways::default(),
+            takes_everything: false,
             kept: OwnedObjectPath::default(),
+        }
+    }
+
+    pub fn why_it_cannot_block(&self) -> Option<NotKept> {
+        if !self.takes_everything {
+            Some(NotKept::TakesNotEverything)
+        } else if self.dns.is_empty() {
+            Some(NotKept::NamesNoDns)
+        } else {
+            None
         }
     }
 
@@ -114,7 +171,7 @@ impl KeptTunnel {
     pub fn save(
         self,
         change: TunnelChange,
-        told: impl FnOnce(Result<Self, NotDone>) + Send + 'static,
+        told: impl FnOnce(Result<Self, NotKept>) + Send + 'static,
     ) {
         thread::spawn(move || {
             told(block_on(async {
@@ -125,8 +182,169 @@ impl KeptTunnel {
         });
     }
 
-    pub fn use_now(self, told: impl FnOnce(Result<(), crate::NotJoined>) + Send + 'static) {
-        Tunnel::kept_at(self.name, self.kept).open_or_close(told);
+    pub fn turn(self, ways: Ways, told: impl FnOnce(Result<Self, NotKept>) + Send + 'static) {
+        thread::spawn(move || {
+            told(block_on(async {
+                let connection = Connection::system().await?;
+
+                self.turned_over(&connection, ways).await
+            }));
+        });
+    }
+
+    pub fn use_now(self, told: impl FnOnce(Result<(), NotJoined>) + Send + 'static) {
+        thread::spawn(move || {
+            told(block_on(async {
+                let connection = Connection::system().await?;
+                let tunnel = self.tunnel_over(&connection).await?;
+
+                tunnel.opened_over(&connection).await
+            }));
+        });
+    }
+
+    pub fn read_whole(
+        self,
+        told: impl FnOnce(Result<Option<WireGuard>, NotDone>) + Send + 'static,
+    ) {
+        thread::spawn(move || {
+            told(block_on(async {
+                let connection = Connection::system().await?;
+
+                self.whole_over(&connection).await
+            }));
+        });
+    }
+
+    async fn tunnel_over(&self, connection: &Connection) -> zbus::Result<Tunnel> {
+        Ok(tunnels(connection)
+            .await?
+            .into_iter()
+            .find(|tunnel| *tunnel.kept() == self.kept)
+            .unwrap_or_else(|| Tunnel::kept_at(self.name.clone(), self.kept.clone())))
+    }
+
+    pub(crate) async fn turned_over(
+        &self,
+        connection: &Connection,
+        ways: Ways,
+    ) -> Result<Self, NotKept> {
+        if ways.blocks
+            && let Some(why) = self.why_it_cannot_block()
+        {
+            return Err(why);
+        }
+
+        let tunnel = self.tunnel_over(connection).await?;
+        let mut settings = settings_at(connection, &self.kept).await?;
+
+        put_the_keys(connection, &self.kept, &mut settings).await?;
+
+        if ways.by_itself && !self.ways.by_itself && self.takes_everything {
+            self.comes_alone(connection).await?;
+        }
+
+        let about = settings.entry(CONNECTION.to_owned()).or_default();
+
+        put(about, "autoconnect", ways.by_itself)?;
+
+        let block = tunnel.block.as_ref();
+        let guard = self.put_the_ways(connection, &mut settings, ways).await?;
+        let added = match (&guard, block) {
+            (Some(guard), None) => Some(guard.added_over(connection).await?),
+
+            (Some(guard), Some(block)) => {
+                guard.written_over(connection, block).await?;
+                None
+            }
+
+            (None, _) => None,
+        };
+        let written = written_over(connection, &self.kept, &settings).await;
+
+        match (&written, added, block) {
+            (Err(_), Some(guard), _) => removed(connection, &guard).await?,
+            (Ok(()), _, Some(block)) if !ways.blocks => removed(connection, &block.kept).await?,
+            _ => {}
+        }
+
+        written?;
+
+        if ways.blocks && block.is_none() && tunnel.is_open {
+            self.tunnel_over(connection)
+                .await?
+                .opened_over(connection)
+                .await?;
+        }
+
+        Ok(Self::read_over(connection, &self.kept).await?)
+    }
+
+    async fn put_the_ways(
+        &self,
+        connection: &Connection,
+        settings: &mut Settings,
+        ways: Ways,
+    ) -> Result<Option<Guard>, NotKept> {
+        let pinned = pins::released(settings)?;
+
+        if !ways.blocks {
+            return Ok(None);
+        }
+
+        pins::held(settings, &pinned, pins::looked_up)?
+            .map_err(|unknown| NotKept::ServerNotFound { name: unknown.name })?;
+
+        guard_of(connection, &self.kept, settings, ways)
+            .await
+            .map(Some)
+            .map_err(NotKept::from)
+    }
+
+    async fn comes_alone(&self, connection: &Connection) -> Result<(), NotDone> {
+        let others = tunnels(connection).await?;
+        let others = others.iter().filter(|other| {
+            other.takes_everything && other.by_itself && *other.kept() != self.kept
+        });
+
+        for other in others {
+            let mut settings = settings_at(connection, other.kept()).await?;
+
+            put_the_keys(connection, other.kept(), &mut settings).await?;
+
+            let guard = other.block.as_ref().map(|block| &block.kept);
+
+            for (kept, settings) in [
+                Some((other.kept(), settings)),
+                match guard {
+                    Some(guard) => Some((guard, settings_at(connection, guard).await?)),
+                    None => None,
+                },
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let mut settings = settings;
+
+                put(
+                    settings.entry(CONNECTION.to_owned()).or_default(),
+                    "autoconnect",
+                    false,
+                )?;
+                written_over(connection, kept, &settings).await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn whole_over(&self, connection: &Connection) -> Result<Option<WireGuard>, NotDone> {
+        let mut settings = settings_at(connection, &self.kept).await?;
+
+        put_the_keys(connection, &self.kept, &mut settings).await?;
+        pins::released(&mut settings)?;
+
+        Ok(whole(&settings))
     }
 
     async fn private_key_over(&self, connection: &Connection) -> Result<Option<Key>, NotDone> {
@@ -146,28 +364,15 @@ impl KeptTunnel {
         let nothing = Said::new();
 
         let group = |name: &str| settings.get(name).unwrap_or(&nothing);
-        let (v4, v6) = (group("ipv4"), group("ipv6"));
+        let names = pins::names(&settings);
+        let tunnel = tunnels(connection)
+            .await?
+            .into_iter()
+            .find(|tunnel| tunnel.kept() == kept);
+        let block = tunnel.as_ref().and_then(|tunnel| tunnel.block.as_ref());
 
-        let addresses = [(v4, true), (v6, false)]
-            .into_iter()
-            .flat_map(|(family, is_v4)| addresses_of(family, is_v4))
-            .filter_map(|entry| address_in(&entry))
-            .collect();
-        let dns = [(v4, true), (v6, false)]
-            .into_iter()
-            .flat_map(|(family, is_v4)| servers_of(family, is_v4))
-            .filter_map(|server| server.parse().ok())
-            .collect();
-        let mut search = Vec::new();
-
-        for name in [v4, v6]
-            .into_iter()
-            .flat_map(|family| taken::<Vec<String>>(family, DNS_SEARCH).unwrap_or_default())
-        {
-            if name != EVERY_NAME && !search.contains(&name) {
-                search.push(name);
-            }
-        }
+        let (addresses, dns) = own_and_dns(&settings);
+        let search = searched_in(&settings);
 
         Ok(Self {
             name: taken(group(CONNECTION), "id").unwrap_or_default(),
@@ -176,8 +381,14 @@ impl KeptTunnel {
             search,
             peers: peers_of(group(WIREGUARD))
                 .iter()
-                .map(KeptPeer::of)
+                .map(|peer| KeptPeer::of(peer, &names))
                 .collect(),
+            ways: Ways {
+                by_itself: tunnel.as_ref().is_some_and(|tunnel| tunnel.by_itself),
+                blocks: block.is_some(),
+                lets_the_house_through: block.is_none_or(|block| block.lets_the_house_through),
+            },
+            takes_everything: tunnel.is_some_and(|tunnel| tunnel.takes_everything),
             listen_port: number_of(group(WIREGUARD), LISTEN_PORT),
             mtu: number_of(group(WIREGUARD), MTU),
             kept: kept.clone(),
@@ -188,10 +399,10 @@ impl KeptTunnel {
         &self,
         connection: &Connection,
         change: &TunnelChange,
-    ) -> Result<Self, NotDone> {
-        const TO_DISK: u32 = 1;
-
+    ) -> Result<Self, NotKept> {
         let mut settings = settings_at(connection, &self.kept).await?;
+
+        let pinned = pins::released(&mut settings)?;
         let secrets = secrets_at(connection, &self.kept).await?;
         let nothing = Said::new();
 
@@ -225,18 +436,24 @@ impl KeptTunnel {
 
         self.change_the_families(&mut settings, change)?;
 
-        let nothing: HashMap<&str, Variant<'_>> = HashMap::new();
+        if self.ways.blocks {
+            if !takes_everything(&settings) {
+                return Err(NotKept::TakesNotEverything);
+            }
 
-        answered::<_, HashMap<String, OwnedVariant>>(
-            connection,
-            (MANAGER, self.kept.as_str(), KEPT),
-            "Update2",
-            &(&settings, TO_DISK, nothing),
-        )
-        .await?;
+            if change.dns.is_empty() {
+                return Err(NotKept::NamesNoDns);
+            }
+
+            pins::held(&mut settings, &pinned, pins::looked_up)?
+                .map_err(|unknown| NotKept::ServerNotFound { name: unknown.name })?;
+        }
+
+        written_over(connection, &self.kept, &settings).await?;
         drop(settings);
+        guards_written_again(connection).await?;
 
-        Self::read_over(connection, &self.kept).await
+        Ok(Self::read_over(connection, &self.kept).await?)
     }
 
     fn change_the_families(
@@ -315,12 +532,15 @@ impl KeptTunnel {
 }
 
 impl KeptPeer {
-    fn of(peer: &Said) -> Self {
+    fn of(peer: &Said, names: &pins::Pins) -> Self {
         const NOT_REQUIRED: u32 = 0x4;
 
+        let public_key: String = taken(peer, PUBLIC_KEY).unwrap_or_default();
+        let name = names.get(&public_key).cloned();
+
         Self {
-            public_key: taken(peer, PUBLIC_KEY).unwrap_or_default(),
-            endpoint: taken(peer, ENDPOINT).unwrap_or_default(),
+            public_key,
+            endpoint: name.or_else(|| taken(peer, ENDPOINT)).unwrap_or_default(),
             allowed: taken(peer, ALLOWED).unwrap_or_default(),
             keepalive: number_of(peer, KEEPALIVE),
             has_a_preshared_key: taken::<u32>(peer, PRESHARED_FLAGS)
@@ -341,7 +561,193 @@ impl Tunnel {
     }
 }
 
-async fn settings_at(connection: &Connection, kept: &OwnedObjectPath) -> Result<Settings, NotDone> {
+fn searched_in(settings: &Settings) -> Vec<String> {
+    let mut search = Vec::new();
+    let written = ["ipv4", "ipv6"]
+        .into_iter()
+        .filter_map(|family| taken::<Vec<String>>(settings.get(family)?, DNS_SEARCH))
+        .flatten();
+
+    for name in written {
+        if name != EVERY_NAME && !search.contains(&name) {
+            search.push(name);
+        }
+    }
+
+    search
+}
+
+fn whole(settings: &Settings) -> Option<WireGuard> {
+    let nothing = Said::new();
+    let group = |name| settings.get(name).unwrap_or(&nothing);
+    let key = |said: &Said, name| {
+        taken::<String>(said, name)
+            .map(Secret::new)
+            .and_then(|key| Key::read(key.reveal()))
+    };
+
+    let (tunnel, about) = (group(WIREGUARD), group(CONNECTION));
+    let (addresses, dns) = own_and_dns(settings);
+    let peers = peers_of(tunnel)
+        .iter()
+        .map(|peer| {
+            Some(Peer {
+                public_key: key(peer, PUBLIC_KEY)?,
+                preshared_key: key(peer, PRESHARED_KEY),
+                endpoint: taken(peer, ENDPOINT),
+                allowed: taken::<Vec<String>>(peer, ALLOWED)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|address| Address::read(address))
+                    .collect(),
+                keepalive: number_of(peer, KEEPALIVE),
+            })
+        })
+        .collect::<Option<Vec<Peer>>>()?;
+
+    Some(WireGuard {
+        name: taken(about, "id").unwrap_or_default(),
+        private_key: key(tunnel, PRIVATE_KEY)?,
+        addresses,
+        dns,
+        search: searched_in(settings)
+            .iter()
+            .filter_map(|name| Domain::read(name))
+            .collect(),
+        mtu: u32::from(number_of(tunnel, MTU)),
+        peers,
+        ..WireGuard::default()
+    })
+}
+
+async fn guard_of(
+    connection: &Connection,
+    kept: &OwnedObjectPath,
+    settings: &Settings,
+    ways: Ways,
+) -> Result<Guard, NotDone> {
+    const MOST_OF_OTHERS: usize = 64;
+
+    let nothing = Said::new();
+    let about = settings.get(CONNECTION).unwrap_or(&nothing);
+    let (own, dns) = own_and_dns(settings);
+
+    let servers = dns.into_iter().map(|ip| Address {
+        ip,
+        prefix: longest_prefix(ip),
+    });
+    let of_more_than_this_computer = own
+        .iter()
+        .filter(|address| address.prefix > 0 && address.prefix < longest_prefix(address.ip))
+        .map(Address::network);
+    let mut of_other_tunnels = Vec::new();
+
+    for other in tunnels(connection).await? {
+        if other.is_wireguard && !other.takes_everything && other.kept() != kept {
+            let settings = settings_at(connection, other.kept()).await?;
+
+            of_other_tunnels.extend(allowed_in(&settings));
+        }
+    }
+
+    of_other_tunnels.retain(|address| address.prefix > 0);
+    of_other_tunnels.truncate(MOST_OF_OTHERS);
+
+    Ok(Guard {
+        tunnel: taken(about, "uuid").unwrap_or_default(),
+        name: taken(about, "id").unwrap_or_default(),
+        mark: settings
+            .get(WIREGUARD)
+            .and_then(|tunnel| taken(tunnel, "fwmark"))
+            .filter(|mark| *mark > 0)
+            .unwrap_or(MARK),
+        by_itself: ways.by_itself,
+        lets_the_house_through: ways.lets_the_house_through,
+        inside: servers.chain(of_more_than_this_computer).collect(),
+        of_other_tunnels,
+    })
+}
+
+pub(crate) async fn guards_written_again(connection: &Connection) -> Result<(), NotDone> {
+    for tunnel in tunnels(connection).await? {
+        let Some(block) = &tunnel.block else {
+            continue;
+        };
+        let settings = settings_at(connection, tunnel.kept()).await?;
+        let ways = Ways {
+            by_itself: tunnel.by_itself,
+            blocks: true,
+            lets_the_house_through: block.lets_the_house_through,
+        };
+
+        guard_of(connection, tunnel.kept(), &settings, ways)
+            .await?
+            .written_over(connection, block)
+            .await?;
+    }
+
+    Ok(())
+}
+
+async fn removed(connection: &Connection, kept: &OwnedObjectPath) -> Result<(), NotDone> {
+    called(connection, (MANAGER, kept.as_str(), KEPT), "Delete", &()).await
+}
+
+pub(crate) async fn written_over(
+    connection: &Connection,
+    kept: &OwnedObjectPath,
+    settings: &Settings,
+) -> Result<(), NotDone> {
+    const TO_DISK: u32 = 1;
+
+    let nothing: HashMap<&str, Variant<'_>> = HashMap::new();
+
+    answered::<_, HashMap<String, OwnedVariant>>(
+        connection,
+        (MANAGER, kept.as_str(), KEPT),
+        "Update2",
+        &(settings, TO_DISK, nothing),
+    )
+    .await
+    .map(|_| ())
+}
+
+pub(crate) async fn put_the_keys(
+    connection: &Connection,
+    kept: &OwnedObjectPath,
+    settings: &mut Settings,
+) -> Result<(), NotDone> {
+    let secrets = secrets_at(connection, kept).await?;
+    let nothing = Said::new();
+
+    let secrets = secrets.get(WIREGUARD).unwrap_or(&nothing);
+
+    let tunnel = settings.entry(WIREGUARD.to_owned()).or_default();
+    let mut peers = peers_of(tunnel);
+
+    if let Some(key) = taken::<String>(secrets, PRIVATE_KEY) {
+        put(tunnel, PRIVATE_KEY, key)?;
+    }
+
+    for of_a_peer in peers_of(secrets) {
+        let public_key = taken::<String>(&of_a_peer, PUBLIC_KEY);
+        let peer = peers
+            .iter_mut()
+            .find(|peer| taken::<String>(peer, PUBLIC_KEY) == public_key);
+
+        if let (Some(peer), Some(key)) = (peer, taken::<String>(&of_a_peer, PRESHARED_KEY)) {
+            put(peer, PRESHARED_KEY, key)?;
+        }
+    }
+
+    put(tunnel, PEERS, pins::written_as_they_are_sent(peers))?;
+    Ok(())
+}
+
+pub(crate) async fn settings_at(
+    connection: &Connection,
+    kept: &OwnedObjectPath,
+) -> Result<Settings, NotDone> {
     answered(
         connection,
         (MANAGER, kept.as_str(), KEPT),
@@ -460,7 +866,7 @@ mod tests {
 
     use zbus::{OwnedObjectPath, block_on};
 
-    use super::{KeptPeer, KeptTunnel, PeerChange, Preshared, TunnelChange};
+    use super::{KeptPeer, KeptTunnel, NotKept, PeerChange, Preshared, TunnelChange, Ways};
     use crate::{
         address::Address,
         around::tests::{
@@ -678,6 +1084,54 @@ mod tests {
     }
 
     #[test]
+    fn only_a_tunnel_for_everything_that_names_a_server_of_names_can_block() {
+        let mut kept = KeptTunnel::unknown("Office", Vec::new(), Vec::new(), Vec::new());
+
+        assert!(matches!(
+            kept.why_it_cannot_block(),
+            Some(NotKept::TakesNotEverything)
+        ));
+
+        kept.takes_everything = true;
+
+        assert!(matches!(
+            kept.why_it_cannot_block(),
+            Some(NotKept::NamesNoDns)
+        ));
+
+        kept.dns = servers(&["10.8.0.1"]);
+
+        assert!(kept.why_it_cannot_block().is_none());
+    }
+
+    #[test]
+    fn a_tunnel_that_turns_on_by_itself_keeps_its_keys() {
+        let done = Done::default();
+        let (client, _server, ..) = reached(&done);
+        let read = block_on(KeptTunnel::read_over(&client, &path())).unwrap();
+
+        block_on(read.turned_over(
+            &client,
+            Ways {
+                by_itself: true,
+                ..read.ways
+            },
+        ))
+        .unwrap();
+
+        let (sent, _) = done.updated.lock()[0].clone();
+
+        assert_eq!(
+            crate::said::taken::<bool>(&sent["connection"], "autoconnect"),
+            Some(true)
+        );
+        assert_eq!(
+            crate::said::taken::<String>(&sent["wireguard"], "private-key").as_deref(),
+            Some(PRIVATE)
+        );
+    }
+
+    #[test]
     fn a_refusal_is_said_and_changes_nothing() {
         let done = Done::default();
         let (client, _server, ..) = reached(&done);
@@ -689,7 +1143,7 @@ mod tests {
 
         assert!(matches!(
             block_on(read.saved_over(&client, &change)),
-            Err(NotDone::NotAllowed)
+            Err(NotKept::NotDone(NotDone::NotAllowed))
         ));
         assert!(matches!(
             block_on(read.private_key_over(&client)),

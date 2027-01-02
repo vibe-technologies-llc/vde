@@ -27,7 +27,7 @@ use vde_toolkit::{
     wayland::{Bearing, Pointed, PointerButton, StuckKeys},
     widgets::Icon,
 };
-use vde_words::{Language, common};
+use vde_words::Language;
 
 use crate::{
     Message, Panel, arranging,
@@ -973,7 +973,7 @@ impl App for Card {
         if self.is_of_the_cable {
             return self.air.tunnels_page(
                 Some(&self.network),
-                common::network(),
+                true,
                 network::Asked::NotNow,
                 network::Asked::NotNow,
             );

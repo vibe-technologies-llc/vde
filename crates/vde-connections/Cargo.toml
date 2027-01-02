@@ -8,6 +8,7 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+parking_lot.workspace = true
 vde-core.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true

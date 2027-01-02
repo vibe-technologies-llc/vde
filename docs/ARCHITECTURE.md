@@ -826,11 +826,40 @@ there. Nothing says beforehand that a hidden one is of that kind, so the person 
 only that is changed in what is kept. A wired connection with an account has no point in the air to be listed by, so it has a row of its own
 while a cable is in a port that nothing is joined on, and pressing it goes the same way. In the panel the row is on the page of the network, not on
 that of Wi-Fi, and a tile leads there while one waits. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
-and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
+and like lines are never run. One in a QR code is read from a picture, which is opened by the process that opens all pictures of strangers, and goes the same way. Shown as a
+code for a phone it holds the private key, which is asked of NetworkManager for that alone. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
 asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
 only where it is sent none at all (`kept_tunnel.rs`). Of a saved OpenVPN tunnel the settings change its name, servers, port, protocol, user name and
 password (`kept_openvpn.rs`). All else the plugin keeps of it, its certificates among it, goes back as it was read. A server written with a port or
 protocol of its own, as `host:443:tcp`, is shown and kept as it is written.
+
+**Whether a tunnel of WireGuard works is told by what came from its server** (`pulse.rs` of `vde-status`), as the kernel tells the last handshake to root alone and NetworkManager not at
+all. What the interface received is read from `/sys`, which takes no rights. While somebody looks, at the page of Settings or the quick settings, a packet for an address
+nobody has goes into the tunnel every 5 seconds, and a server that lives answers what it was sent within 10 even where it has nothing to say. Nothing for 15 seconds and it
+is told as silent. Since when a tunnel is on is the age of its address, which the kernel tells everybody. `Standing` in `vde-connections` makes one sentence of it, for the
+page, the panel and its tile. The address the world sees is not told: no one can say it but a stranger on the network, and VDE has none it would ask.
+
+**Nothing goes past a tunnel that blocks, because the kernel has no way for it** (`blocking.rs`). There is no firewall of VDE: a second profile beside the tunnel, a device of
+the kind `dummy` named `vde-guard`, holds rules of routing for IPv4 and IPv6, and NetworkManager puts them there as it puts any. They are, in this order: what WireGuard itself
+sealed, known by its mark, goes out as ever; what belongs inside and every question for a name go into the tunnel's own table or nowhere; the house, where it is let through,
+goes by the usual table without its way to the world; all else goes into the tunnel's table or is unreachable. A tunnel that drops only empties that table. The profile is kept by NetworkManager and is its own to turn on, so a tunnel that
+turns on by itself is blocked for as the computer starts, before any network is there and before anybody logged in. As it also brings a server of names that nobody has,
+behind the tunnel's own, a resolver is never left with that of the network alone.
+Being there is what says that a tunnel blocks. Where its tunnel is gone, the page offers to take it away, and turning the tunnel off always turns it off too.
+
+- A name cannot be asked while names go only through the tunnel, so that of the server is looked up as the block is switched on and its address is kept in the tunnel
+  (`pins.rs`), and looked up anew by "Connect again". What was changed in a tunnel for it is marked there and undone with it, and nothing else is.
+- **A program that ties itself to one network card goes past it where that card has a way**, which takes no rights on Linux since 5.7. This holds back what a program does without
+  thinking of it, and is no wall against one that means to get out.
+- Other tunnels may be on beside it, and only what they list goes into them. Names are then asked of the tunnel for everything alone.
+
+**`vde-consent` turns tunnels on and off as the networks change** (`keeper.rs`), since it is there for as long as the session. A network is trusted by its profile, and of those in the air only one with a password can be,
+as anybody can call an open one by the same name. Trust in a cable is trust in every cable that goes by the same profile. A place is trusted once every network in use there is. Where it is, a tunnel that turns on by itself steps aside, and its block with it, by a profile
+of NetworkManager that is never written down and ends with the program that asked for it. What the person switched by hand stays so until the next network. A page that wants a sign-in first is reached the same way: for
+five minutes, asked for in Settings, and no longer than Settings is open.
+
+Its leaks are looked for with a NetworkManager and a WireGuard peer of their own in namespaces of the kernel, which touch nothing of the machine:
+`cargo nextest run -p vde-status --run-ignored all -E 'test(/^leaks::(nothing|a_tunnel_follows)/)'`.
 
 **What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
 NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, and a code with the words the server sent. What is
@@ -2956,6 +2985,7 @@ Pure Rust, and few. What was chosen:
 - **`drm`** and **`evdev`**: the kernel's own interfaces, without libdrm or libinput.
 - **`kbvm`** reads the machine's XKB layouts and says what a key does, without libxkbcommon.
 - **`png`**, **`zune-jpeg`**, **`gif`**, **`image-webp`** and **`resvg`** read pictures. An SVG reaches no other file.
+- **`rqrr`** finds and reads a QR code in a picture, and **`qrcodegen`** makes one. Both are pure Rust.
 - **`pulseaudio`** speaks the sound server's protocol, which PipeWire speaks too, without libpulse.
 - **`lewton`** decodes the Ogg Vorbis of sound themes, without libvorbis. It is small and has no `unsafe`. The Opus that a program hands over is decoded by
   `opus-pure`, which films are written with too, and what has more than two channels is mixed for two ears.

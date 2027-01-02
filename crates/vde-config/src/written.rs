@@ -595,6 +595,10 @@ impl Settings {
                 self.notifications.sound_theme.as_deref().and_then(said),
             ),
             (
+                ["vpn", "trusted"],
+                unless_usual(&self.vpn.trusted, &usual.vpn.trusted),
+            ),
+            (
                 ["rest", "darkens-after"],
                 unless_usual(&self.rest.darkens_after, &usual.rest.darkens_after),
             ),
@@ -1825,8 +1829,8 @@ mod tests {
         ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
         Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
         Switcher, Tasks, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
-        TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Wallpaper, When,
-        WhenEmpty, Windows, X11Scale,
+        TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper,
+        When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2135,6 +2139,9 @@ mod tests {
                 silenced: vec!["Chat".to_owned(), "Mail".to_owned()],
                 sounds: false,
                 sound_theme: Some("ocean".to_owned()),
+            },
+            vpn: Vpn {
+                trusted: vec!["7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11".to_owned()],
             },
             language: Some(Language::German),
             time: Time {
