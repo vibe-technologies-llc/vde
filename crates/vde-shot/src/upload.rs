@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     env, fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -65,7 +65,6 @@ pub struct Uploading<'a> {
     pub asker: Asker,
     pub wanted: Option<String>,
     pub copies_the_link: bool,
-    pub agreed: PathBuf,
 }
 
 struct OnTheBus {
@@ -97,11 +96,6 @@ impl Uploading<'_> {
                 return;
             };
 
-            if !self.may_go_to(&usual, speaks) {
-                speaks.leaves();
-                return;
-            }
-
             match self.sends(&usual, speaks) {
                 Ended::Well(uploaded) => {
                     self.tells_the_link(&uploaded, speaks, deeds);
@@ -122,38 +116,6 @@ impl Uploading<'_> {
                 }
             }
         }
-    }
-
-    fn may_go_to(&self, usual: &Usual, speaks: &dyn Speaks) -> bool {
-        let line = format!("{} {}", usual.id, usual.uploader.hosts().join(","));
-        let known = fs::read_to_string(&self.agreed).unwrap_or_default();
-
-        if known.lines().any(|known| known == line) {
-            return true;
-        }
-
-        speaks.shows(
-            &Note {
-                title: words::upload_to(usual.uploader.host()),
-                about: self.name(),
-                picture: Some(self.path),
-                actions: vec![(UPLOADS, words::upload()), (CANCELS, common::cancel())],
-            },
-            Showing {
-                stays: true,
-                share: None,
-            },
-        );
-
-        if speaks.hears(None) != Said::Chosen(UPLOADS.to_owned()) {
-            return false;
-        }
-
-        if let Err(error) = vde_work::keep_the_state(&self.agreed, &format!("{known}{line}\n")) {
-            eprintln!("vde-shot: the uploader will be asked about again: {error}");
-        }
-
-        true
     }
 
     fn sends(&self, usual: &Usual, speaks: &dyn Speaks) -> Ended {
@@ -473,7 +435,6 @@ pub fn begins(path: &Path) -> Option<Child> {
 
 pub fn run(path: &Path) -> Result<()> {
     const AGENT: &str = concat!("vde-shot/", env!("CARGO_PKG_VERSION"));
-    const AGREED: &str = "agreed-uploads";
 
     let pictures = Settings::load().unwrap_or_default().pictures;
 
@@ -482,7 +443,6 @@ pub fn run(path: &Path) -> Result<()> {
     }
 
     let uploaders = Uploaders::of_the_person().ok_or(Error::NoHome)?;
-    let agreed = vde_work::place_of_the_state(AGREED).ok_or(Error::NoHome)?;
     let speaks = OnTheBus::here().map_err(|source| Error::NobodyToTell {
         source: Box::new(source),
     })?;
@@ -493,7 +453,6 @@ pub fn run(path: &Path) -> Result<()> {
         asker: Asker::new(AGENT, Proxies::FromEnvironment, Trust::System),
         wanted: pictures.uploader,
         copies_the_link: pictures.copies_the_link,
-        agreed,
     }
     .runs(&speaks, &ForThePerson);
     Ok(())

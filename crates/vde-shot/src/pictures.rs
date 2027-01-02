@@ -10,7 +10,7 @@ use vde_core::{Modifiers, Pixels, Point, Rect, Size};
 use vde_picture::write_a_png;
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Desk, Input, Offscreen, Stroke,
-    config::{ColourFormat, ColourSample, Films, Settings},
+    config::{Afterwards, ColourFormat, ColourSample, Films, Settings},
     render::Renderer,
     theme::Appearance,
     wayland::{Pointed, PointerButton},
@@ -707,9 +707,14 @@ fn uploading_in_the_tool_and_the_editor_is_drawn_to_look_at() {
         ("dark", Appearance::Dark, 1.0, true),
         ("light", Appearance::Light, 1.0, true),
         ("large", Appearance::Dark, 1.5, true),
+        ("usual", Appearance::Dark, 1.0, true),
         ("off", Appearance::Dark, 1.0, false),
     ] {
-        let settings = settings_of(appearance, text, uploads);
+        let mut settings = settings_of(appearance, text, uploads);
+
+        if look == "usual" {
+            settings.pictures.afterwards = Afterwards::Upload;
+        }
 
         for (name, size) in [("upload", SCREEN), ("upload-small", SMALL)] {
             let mut stage = Stage::of((look, &settings, size), false, &renderer);

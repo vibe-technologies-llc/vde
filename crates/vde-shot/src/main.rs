@@ -253,6 +253,8 @@ fn done() -> Result<()> {
         pictures, films, ..
     } = Settings::load().unwrap_or_default();
 
+    let can_upload = upload::can_be_offered(&pictures);
+    let pictures = pictures.with_uploads(can_upload);
     let starter = asked.starter();
 
     if let Some(identifier) = asked.window {
@@ -261,10 +263,9 @@ fn done() -> Result<()> {
         return keep(&pixels, How::AsUsual, &pictures, starter);
     }
 
-    let mut pictures_to_take = Pictures {
-        uploads: !starter.is_told && upload::can_be_offered(&pictures),
-        ..pictures.clone()
-    };
+    let mut pictures_to_take = pictures
+        .clone()
+        .with_uploads(can_upload && !starter.is_told);
     let mut seen = asked.seen;
     let mut is_a_film = asked.wish == Wish::AFilm;
     let is_a_colour = asked.wish == Wish::AColour;
@@ -584,7 +585,7 @@ fn keep(pixels: &Pixels, how: How, pictures: &Pictures, starter: Starter) -> Res
         return next.spawn().map(drop).map_err(not_kept);
     }
 
-    if how == How::Upload {
+    if how == How::Upload || how == How::AsUsual && pictures.afterwards == Afterwards::Upload {
         next.arg(UPLOAD)
             .arg(&path)
             .envs(vde_toolkit::said_to_a_new_program())
@@ -601,7 +602,7 @@ fn keep(pixels: &Pixels, how: How, pictures: &Pictures, starter: Starter) -> Res
         is_copied,
         is_saved,
         is_told: pictures.is_told,
-        can_be_uploaded: pictures.is_told && upload::can_be_offered(pictures),
+        can_be_uploaded: pictures.is_told && pictures.uploads,
     };
 
     if !offer.is_copied && !offer.is_told {

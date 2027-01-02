@@ -359,6 +359,7 @@ impl Editor {
 
             Afterwards::Copy => self.copy(desk),
             Afterwards::Save | Afterwards::Edit => self.save(desk),
+            Afterwards::Upload => self.upload(desk),
         }
     }
 
@@ -662,7 +663,7 @@ impl Editor {
         };
 
         let uploads = self
-            .uploads
+            .uploads_besides()
             .then(|| choice(Icon::Upload, words::upload(), "ctrl+u", Message::Upload));
 
         [
@@ -673,11 +674,28 @@ impl Editor {
                 "ctrl+shift+s",
                 Message::SaveAs,
             ),
-            choice(Icon::Check, self.usual_told(), "enter", Message::Usual),
+            choice(
+                self.usual_sign(),
+                self.usual_told(),
+                "enter",
+                Message::Usual,
+            ),
         ]
         .into_iter()
         .chain(uploads)
         .collect()
+    }
+
+    fn uploads_besides(&self) -> bool {
+        self.uploads && self.afterwards != Afterwards::Upload
+    }
+
+    fn usual_sign(&self) -> Icon {
+        if self.afterwards == Afterwards::Upload {
+            Icon::Upload
+        } else {
+            Icon::Check
+        }
     }
 
     fn usual_told(&self) -> &'static str {
@@ -685,6 +703,7 @@ impl Editor {
             Afterwards::SaveAndCopy => words::save_and_copy(),
             Afterwards::Copy => common::copy(),
             Afterwards::Save | Afterwards::Edit => common::save(),
+            Afterwards::Upload => words::upload(),
         }
     }
 
@@ -953,7 +972,7 @@ impl App for Editor {
         });
 
         let uploads = self
-            .uploads
+            .uploads_besides()
             .then(|| entry(Icon::Upload, words::upload(), "ctrl+u", Message::Upload));
 
         [
@@ -965,7 +984,12 @@ impl App for Editor {
                     "ctrl+shift+s",
                     Message::SaveAs,
                 ),
-                entry(Icon::Check, self.usual_told(), "enter", Message::Usual),
+                entry(
+                    self.usual_sign(),
+                    self.usual_told(),
+                    "enter",
+                    Message::Usual,
+                ),
             ]
             .into_iter()
             .chain(uploads)
@@ -1249,10 +1273,8 @@ impl App for Editor {
 
 pub fn run(path: PathBuf) -> Result<()> {
     let pictures = Settings::load().unwrap_or_default().pictures;
-    let pictures = Pictures {
-        uploads: upload::can_be_offered(&pictures),
-        ..pictures
-    };
+    let can_upload = upload::can_be_offered(&pictures);
+    let pictures = pictures.with_uploads(can_upload);
 
     let editor = Editor::of(path, &pictures).kept_by(tools::remember);
 
