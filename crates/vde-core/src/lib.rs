@@ -10,6 +10,7 @@ mod half;
 mod keys;
 mod letters;
 mod maps;
+pub mod mending;
 mod outcome;
 mod pixels;
 mod scale;

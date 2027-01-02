@@ -479,7 +479,10 @@ rest-after-minutes =
        *[other] After { $count } minutes
     }
 
-screens-main-strip-hint = The bar at the bottom edge marks the main display
+screens-arrange-hint = Drag displays to rearrange them. The bar marks the main display.
+screens-not-applied = Not applied yet
+screens-apply = Apply
+screens-reset = Reset
 screens-another-hint = Connect another display to arrange them here
 screens-arrange = Arrange displays
 screens-left = { $screen } is left of { $other }
@@ -491,9 +494,14 @@ screens-right-tops-level = { $screen } is right of { $other }, aligned at the to
 screens-right-middles-level = { $screen } is right of { $other }, centered
 screens-right-bottoms-level = { $screen } is right of { $other }, aligned at the bottom
 screens-above = { $screen } is above { $other }
+screens-above-lefts-level = { $screen } is above { $other }, aligned on the left
+screens-above-middles-level = { $screen } is above { $other }, centered
+screens-above-rights-level = { $screen } is above { $other }, aligned on the right
 screens-below = { $screen } is below { $other }
-screens-steer-pending = { $stands }. Press Enter to apply, Esc to cancel.
-screens-steer-keys = Move with the arrow keys, Enter to apply, Esc to cancel
+screens-below-lefts-level = { $screen } is below { $other }, aligned on the left
+screens-below-middles-level = { $screen } is below { $other }, centered
+screens-below-rights-level = { $screen } is below { $other }, aligned on the right
+screens-steer-pending = { $stands }. Press Enter to apply, Esc to reset.
 screens-show-numbers = Identify
 screens-tab-title = Display { $number } · { $label }
 screens-games-and-colour = Gaming and color

@@ -1,3 +1,4 @@
+mod arranging;
 mod catalogue;
 mod colour_profiles;
 mod error;
@@ -166,6 +167,8 @@ pub enum Message {
     PickAScreen(String),
     Stroke(Stroke),
     Steer(Steer),
+    ApplyTheArrangement,
+    ResetTheArrangement,
     Screens(Vec<Known>),
     Lit(Vec<Light>),
     Brighten(String, f32),
@@ -245,6 +248,7 @@ impl SettingsApp {
         let folders = self.settings.folders();
 
         change.make(&mut self.settings);
+        self.screens.mind(&self.settings);
         self.look_at_the_folders(folders.as_deref(), desk);
 
         if let Some(keeper) = &self.keeper {
@@ -316,6 +320,7 @@ impl SettingsApp {
         self.settings = settings.clone();
         self.window_rules.reapply(&mut self.settings);
         self.window_rules.follow(&self.settings.rules);
+        self.screens.mind(&self.settings);
 
         if looks_else {
             self.look_for_the_icons(desk);
@@ -457,6 +462,10 @@ impl SettingsApp {
         self.fingers.leave();
         self.security_keys.leave();
         self.networks.leave();
+
+        if page != Page::Screens {
+            self.screens.leave();
+        }
 
         if page != Page::Sound {
             self.quality.close();
@@ -1202,17 +1211,21 @@ impl App for SettingsApp {
 
             Message::PickAScreen(name) => self.screens.pick(name),
 
-            Message::Stroke(stroke) => {
-                if let Some(change) = self.screens.stroke(stroke, &self.settings) {
-                    self.change(&change, desk);
-                }
-            }
+            Message::Stroke(stroke) => self.screens.stroke(stroke, &self.settings),
 
             Message::Steer(steer) => {
                 if let Some(change) = self.screens.steer(steer, &self.settings) {
                     self.change(&change, desk);
                 }
             }
+
+            Message::ApplyTheArrangement => {
+                if let Some(change) = self.screens.apply(&self.settings) {
+                    self.change(&change, desk);
+                }
+            }
+
+            Message::ResetTheArrangement => self.screens.leave(),
 
             Message::Choices(choices) => {
                 self.choices = *choices;
@@ -1621,13 +1634,14 @@ mod tests {
     };
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
-    use vde_config::{Lock, Notifiers, Settings};
-    use vde_core::Edge;
-    use vde_toolkit::{App, Desk, Stepping};
+    use vde_config::{Lock, Notifiers, Settings, Stands};
+    use vde_core::{Edge, Point};
+    use vde_toolkit::{App, Desk, Steer, Stepping, Towards};
 
     use super::{Message, Page, SettingsApp, follow_the_notifiers_at};
     use crate::{
         colour_profiles::{self, Refused, tests::profile},
+        pages::screens::Known,
         sheet::Change,
     };
 
@@ -1724,6 +1738,55 @@ mod tests {
             Settings::read(&path).unwrap().preferences.sidebar,
             Some(302)
         );
+
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn displays_are_arranged_in_a_draft_that_is_written_by_apply_and_dropped_with_the_page() {
+        let folder = scratch("arranged");
+        let path = folder.join("settings.toml");
+        let of_the_app = path.clone();
+        let mut app = SettingsApp::default();
+        let mut desk = Desk::default();
+        let leftwards = || Message::Steer(Steer::Moves(Towards::Left));
+        let screen = |name: &str, x| {
+            let mut known = Known::made_up(name, "Panel");
+
+            known.here.at.x = x;
+            known
+        };
+
+        app.keep_by(move || Lock::on(&of_the_app), &desk);
+        app.update(Message::Turn(Page::Screens), &mut desk);
+        app.update(
+            Message::Screens(vec![screen("DP-1", 0), screen("DP-2", 2560)]),
+            &mut desk,
+        );
+        app.update(Message::PickAScreen("DP-2".to_owned()), &mut desk);
+
+        let untouched = app.settings.clone();
+
+        app.update(leftwards(), &mut desk);
+        app.update(Message::ResetTheArrangement, &mut desk);
+        app.update(Message::ApplyTheArrangement, &mut desk);
+        app.update(leftwards(), &mut desk);
+        app.update(Message::Turn(Page::Sound), &mut desk);
+        app.update(Message::Turn(Page::Screens), &mut desk);
+        app.update(Message::ApplyTheArrangement, &mut desk);
+
+        assert_eq!(app.settings, untouched);
+        assert_eq!(app.on_their_way, 0);
+
+        app.keeper = None;
+        app.update(leftwards(), &mut desk);
+        app.update(Message::ApplyTheArrangement, &mut desk);
+
+        let stands = |name: &str| app.settings.screens[name].stands.clone();
+
+        assert_eq!(stands("DP-2"), Some(Stands::At(Point { x: 0, y: 0 })));
+        assert_eq!(stands("DP-1"), Some(Stands::At(Point { x: 2560, y: 0 })));
+        assert!(!path.exists());
 
         fs::remove_dir_all(&folder).unwrap();
     }

@@ -14,7 +14,7 @@ use vde_connections::{
     joining::{Field, Kind as Secured, Told},
     network::{Asked, Ending},
 };
-use vde_core::{Picture, Pixels, Secret, Size};
+use vde_core::{Picture, Pixels, Point, Secret, Size};
 use vde_dates::Place;
 use vde_input::{Kind as InputKind, PluggedIn};
 use vde_password::{FingerForPolkit, People, SecurityKey};
@@ -32,7 +32,8 @@ use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
     App, Desk, Dialog, Element, Film, Offscreen,
     render::Renderer,
-    wayland::{ModeHere, ScreenHere},
+    wayland::{ModeHere, Pointed, PointerButton, ScreenHere},
+    widgets::{Measure, Rect, Shape as Laid},
 };
 use vde_words::Language;
 use vde_work::{Lockdown, LockdownStance, LockedBy};
@@ -1853,6 +1854,243 @@ fn the_page_of_the_screens_is_drawn_with_colour_range() {
         let path = Path::new(INTO).join(format!("{name}-screens-range.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+fn display(
+    name: &str,
+    model: &str,
+    (x, y): (i32, i32),
+    (width, height): (i32, i32),
+    scale: f64,
+) -> Known {
+    let mode = ModeHere {
+        width,
+        height,
+        millihertz: 60_000,
+    };
+
+    Known {
+        here: ScreenHere {
+            name: name.to_owned(),
+            model: model.to_owned(),
+            modes: vec![mode],
+            current: Some(mode),
+            is_on: true,
+            at: Point { x, y },
+            scale,
+            ..ScreenHere::default()
+        },
+        takes_hdr: false,
+    }
+}
+
+fn two_displays() -> Vec<Known> {
+    vec![
+        display("DP-1", "Desk display", (0, 0), (2560, 1440), 1.0),
+        display("DP-2", "Side display", (2560, 360), (1920, 1080), 1.0),
+    ]
+}
+
+fn three_displays() -> Vec<Known> {
+    vec![
+        display("eDP-1", "Built-in display", (0, 400), (2560, 1600), 1.5),
+        display("DP-1", "Desk display", (1707, 0), (3840, 2160), 1.25),
+        display("DP-2", "Side display", (4779, 648), (1920, 1080), 1.0),
+    ]
+}
+
+fn with_displays(here: Vec<Known>, settings: &Settings, measure: Measure) -> Offscreen<Drawing> {
+    let app = SettingsApp {
+        page: Page::Screens,
+        settings: settings.clone(),
+        screens: Screens::showing(here),
+        ..SettingsApp::default()
+    };
+    let mut window = Offscreen::of(Drawing(app), settings, measure);
+
+    window.is_sized(1060, 900);
+    window
+}
+
+fn number_at(shapes: &[Laid], number: &str) -> (f32, f32) {
+    shapes
+        .iter()
+        .find_map(|shape| match shape {
+            Laid::Text { x, y, text, .. } if text == number => Some((*x, *y)),
+            _ => None,
+        })
+        .expect("a display of that number")
+}
+
+fn body_around(shapes: &[Laid], (x, y): (f32, f32)) -> Rect {
+    shapes
+        .iter()
+        .rev()
+        .find_map(|shape| match shape {
+            Laid::Fill { rect, .. } if rect.holds(x, y) => Some(*rect),
+            _ => None,
+        })
+        .expect("a display around its number")
+}
+
+fn point_to(window: &mut Offscreen<Drawing>, at: (f32, f32)) {
+    let (x, y) = window.on_the_surface(at);
+
+    window.points(Pointed::Moved { x, y });
+}
+
+fn press(window: &mut Offscreen<Drawing>) {
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    });
+}
+
+fn let_go(window: &mut Offscreen<Drawing>) {
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+}
+
+#[test]
+fn a_dragged_display_is_under_the_hand_at_once_and_glides_to_its_place_as_one() {
+    const A_FRAME: Duration = Duration::from_millis(8);
+    const HAND: (f32, f32) = (-30.0, 130.0);
+
+    vde_words::settle(Some(Language::English));
+
+    let settings = Settings::default();
+    let mut film = Film::of(&settings.motion);
+    let mut window = with_displays(three_displays(), &settings, Measure::like(1.0, 8.0, 17.0));
+
+    window.rests(&mut film);
+
+    let from = number_at(&window.shapes(), "2");
+    let others = ["1", "3"].map(|number| number_at(&window.shapes(), number));
+
+    point_to(&mut window, from);
+    press(&mut window);
+    point_to(&mut window, (from.0 + HAND.0, from.1 + HAND.1));
+
+    let (shapes, _) = window.goes_on(&mut film, Duration::ZERO);
+    let held = number_at(&shapes, "2");
+
+    assert!((held.0 - from.0 - HAND.0).abs() <= 1.0, "{from:?} {held:?}");
+    assert!((held.1 - from.1 - HAND.1).abs() <= 1.0, "{from:?} {held:?}");
+    assert_eq!(["1", "3"].map(|number| number_at(&shapes, number)), others);
+
+    let_go(&mut window);
+
+    let lands = number_at(&window.shapes(), "2");
+    let away = |at: (f32, f32)| (at.0 - lands.0).hypot(at.1 - lands.1);
+    let mut before = away(held);
+    let mut frames = 0;
+
+    assert!(before > 20.0, "{held:?} {lands:?}");
+
+    loop {
+        let (shapes, is_moving) = window.goes_on(&mut film, A_FRAME);
+        let number = number_at(&shapes, "2");
+
+        let body = body_around(&shapes, number);
+        let middle = body.x + body.width / 2.0;
+
+        assert!(away(number) <= before + 1.0, "{number:?}");
+        assert!((number.0 - middle).abs() < 12.0, "{number:?} {body:?}");
+
+        before = away(number);
+        frames += 1;
+
+        if !is_moving {
+            break;
+        }
+
+        assert!(frames < 100);
+    }
+
+    assert!(frames > 8, "{frames}");
+    assert!(before < 1.0, "{before}");
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn displays_are_drawn_at_rest_while_dragged_and_before_they_are_applied() {
+    const GLIDES: [Duration; 4] = [
+        Duration::from_millis(8),
+        Duration::from_millis(48),
+        Duration::from_millis(96),
+        Duration::from_millis(400),
+    ];
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let kept = |name: String, pixels: &Pixels| {
+        let path = Path::new(INTO).join(format!("displays-{name}.png"));
+
+        write_a_png(pixels, File::create(path).unwrap()).unwrap();
+    };
+
+    vde_words::settle(Some(Language::English));
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= text;
+
+        for (count, here, strokes) in [
+            ("two", two_displays(), [(-90.0, -75.0), (-235.0, 8.0)]),
+            ("three", three_displays(), [(-50.0, -85.0), (245.0, 8.0)]),
+        ] {
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+            let mut window = with_displays(here, &settings, measure);
+            let mut film = Film::of(&settings.motion);
+
+            let from = number_at(&window.shapes(), "2");
+
+            kept(
+                format!("{count}-{look}-1-rest"),
+                &window.pictured(&renderer).unwrap(),
+            );
+            point_to(&mut window, from);
+            press(&mut window);
+
+            for (place, by) in (2..).zip(strokes) {
+                point_to(
+                    &mut window,
+                    (from.0 + by.0 * text as f32, from.1 + by.1 * text as f32),
+                );
+                kept(
+                    format!("{count}-{look}-{place}-dragged"),
+                    &window.pictured(&renderer).unwrap(),
+                );
+            }
+
+            window.rests(&mut film);
+            let_go(&mut window);
+
+            if look == "dark" {
+                kept(
+                    format!("{count}-{look}-4-gliding"),
+                    &window
+                        .filmed(&renderer, &mut film, &GLIDES, GLIDES.len() / 2)
+                        .unwrap(),
+                );
+            }
+
+            kept(
+                format!("{count}-{look}-5-to-apply"),
+                &window.pictured(&renderer).unwrap(),
+            );
+        }
     }
 }
 

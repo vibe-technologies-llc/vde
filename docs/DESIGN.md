@@ -194,6 +194,8 @@ thin rails, and lie flat.
   too small for a tone alone. The track of a switch turns 14 % towards its ink (6 % where the ink is the lighter one, as light is seen sooner), and its knob is 3 longer while it is held. Where the whole row turns a
   switch, the switch is lit from anywhere in the row.
 - **A switch** acts at once. There is no "Apply" where a change can simply be taken back.
+- **The picture of the displays** is changed as a draft: Reset and Apply stand at the end of the line below it only while it differs from what is set. What is dragged is drawn to
+  what is within 9 of it, casts a shadow and shows its landing place as an outline in the accent, with a line of 2 along the edge it shares with another. Let go, it glides there.
 - **A switch that asks a service first** (`Awaited`) stands where it is wished at once, with a busy sign before it (in the dot of a tile) and a word: "Turning on…". Then
   the truth takes its place. Where it fails, or nothing comes for 10 seconds (60 for a VPN), it goes back and the reason is said on its page or in its row. A tile says "Not turned on", with
   the reason in its hint. No page keeps such a state by hand.

@@ -1,5 +1,11 @@
 use std::{
-    cell::RefCell, collections::BTreeMap, fs, ops::Range, path::PathBuf, rc::Rc, thread,
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    fs,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    thread,
     time::Duration,
 };
 
@@ -7,25 +13,29 @@ use vde_config::{
     ColourRange, Screen, Settings, Stands, Varies, WishedMode, X11Scale, repeated_by,
 };
 use vde_connections::sound;
-use vde_core::{Point, Rect as Area, Size as Covered, Turn};
+use vde_core::{Point, Rect as Area, Rgb, Turn, mending::mended};
 use vde_edid::Edid;
 use vde_status::{Light, Lights, LightsShown};
 use vde_toolkit::{
-    Drawn, Drops, Element, Post, Setting, Steer, Steered, Stroke, Tone, Towards,
+    Button, Drawn, Drops, Element, Post, Setting, Steer, Steered, Stroke, Tone,
     wayland::{ModeHere, ScreenHere, screens_here},
-    widgets::{Entry, Icon, Ink, Rect, Size, Sketch, mixed},
+    widgets::{
+        Along, Coming, Entrance, Entry, Glider, Icon, Ink, Moving, Rect, Size, Sketch, Tint, mixed,
+        named,
+    },
 };
 use vde_words::common;
 
 use crate::{
-    Message, SettingsApp, colour_profiles,
+    Message, SettingsApp,
+    arranging::{Guide, apart, drawn_to, guides, landing, next_beside, stands_to},
+    colour_profiles,
     sheet::{Change, Lens, Reach, Row, Sheet},
     words,
 };
 
-const MAP: f32 = 236.0;
-const SEEN_AS: (f32, f32) = (860.0, MAP);
-const NEAR: i32 = 80;
+const TALL: f32 = 280.0;
+const TALL_FOR_ONE: f32 = 236.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Known {
@@ -37,7 +47,20 @@ pub struct Known {
 struct Held {
     at: usize,
     from: (f32, f32),
-    moved: Point,
+    began: Area,
+    carried: Option<Carried>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Carried {
+    seen: Point,
+    lands: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Paper {
+    size: (f32, f32),
+    unit: f32,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +68,8 @@ pub struct Screens {
     pub here: Vec<Known>,
     picked: Option<String>,
     held: Option<Held>,
+    draft: Option<Vec<(String, Point)>>,
+    paper: Rc<Cell<Paper>>,
     pub lights: LightsShown,
     lit_by: Option<Lights>,
     profiles_folder: Option<PathBuf>,
@@ -58,10 +83,38 @@ pub struct Turned {
     pub name: String,
 }
 
+#[derive(Clone, Debug)]
+struct Pictured {
+    area: Area,
+    name: String,
+    numbers: String,
+    size: String,
+    is_main: bool,
+    is_held: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Landing {
+    area: Area,
+    guides: Vec<Guide>,
+}
+
+#[derive(Clone, Debug)]
 struct Map {
-    screens: Vec<(Area, String, String, bool)>,
+    screens: Vec<Pictured>,
     picked: Option<usize>,
+    landing: Option<Landing>,
     whole: Area,
+    paper: Rc<Cell<Paper>>,
+}
+
+impl Default for Paper {
+    fn default() -> Self {
+        Self {
+            size: (840.0, TALL),
+            unit: 1.0,
+        }
+    }
 }
 
 impl Known {
@@ -167,6 +220,14 @@ impl Screens {
         }
     }
 
+    #[cfg(test)]
+    pub fn showing(here: Vec<Known>) -> Self {
+        Self {
+            here,
+            ..Self::default()
+        }
+    }
+
     pub fn look_at_the_lights(&mut self, post: &Post<Message>) {
         if let Some(lights) = &self.lit_by {
             lights.look_again();
@@ -216,17 +277,36 @@ impl Screens {
     }
 
     pub fn become_here(&mut self, here: Vec<Known>) {
-        let is_as_it_was = here.len() == self.here.len()
-            && here
-                .iter()
-                .zip(&self.here)
-                .all(|(now, before)| now.name() == before.name());
+        let stand_as_before = here.len() == self.here.len()
+            && here.iter().zip(&self.here).all(|(now, before)| {
+                (now.name(), now.here.is_on, now.here.area())
+                    == (before.name(), before.here.is_on, before.here.area())
+            });
 
-        if !is_as_it_was {
-            self.held = None;
+        if !stand_as_before {
+            self.leave();
         }
 
         self.here = here;
+    }
+
+    pub fn leave(&mut self) {
+        self.held = None;
+        self.draft = None;
+    }
+
+    pub fn mind(&mut self, settings: &Settings) {
+        let is_of_others = self.draft.as_ref().is_some_and(|draft| {
+            let standing = self.standing(settings).into_iter();
+
+            !standing
+                .map(|at| self.here[at].name())
+                .eq(draft.iter().map(|(name, _)| name.as_str()))
+        });
+
+        if is_of_others {
+            self.leave();
+        }
     }
 
     fn picked(&self) -> Option<usize> {
@@ -286,116 +366,178 @@ impl Screens {
             .or_else(|| standing.first().copied())
     }
 
+    fn arranged(&self, settings: &Settings) -> Vec<(usize, Area)> {
+        let drafted = |name: &str| {
+            self.draft
+                .iter()
+                .flatten()
+                .find(|(drafted, _)| drafted == name)
+                .map(|(_, origin)| *origin)
+        };
+
+        self.standing(settings)
+            .into_iter()
+            .map(|at| {
+                let area = self.here[at].here.area();
+
+                (
+                    at,
+                    Area {
+                        origin: drafted(self.here[at].name()).unwrap_or(area.origin),
+                        ..area
+                    },
+                )
+            })
+            .collect()
+    }
+
     fn map(&self, settings: &Settings) -> Option<Map> {
         let picked = self.picked()?;
         let main = self.main(settings);
-        let standing = self.standing(settings);
-        let whole = standing
+        let arranged = self.arranged(settings);
+        let whole = arranged
             .iter()
-            .map(|at| self.here[*at].here.area())
-            .reduce(joined)?;
+            .map(|(_, area)| *area)
+            .reduce(|one, other| one.joined_with(&other))?;
         let picked = self
             .repeated(self.here[picked].name(), settings)
             .and_then(|name| self.here.iter().position(|known| known.name() == name))
             .unwrap_or(picked);
+        let carried = self
+            .held
+            .and_then(|held| held.carried.map(|carried| (held, carried)));
 
-        let screens = standing
+        let screens = arranged
             .iter()
-            .map(|at| (*at, &self.here[*at]))
-            .map(|(at, known)| {
-                let area = known.here.area();
+            .map(|(at, area)| {
+                let known = &self.here[*at];
                 let mode = known.here.current.unwrap_or_default();
-                let area = match self.held {
-                    Some(held) if held.at == at => moved(area, held.moved),
-                    _ => area,
-                };
+                let seen = carried
+                    .filter(|(held, _)| held.at == *at)
+                    .map(|(_, carried)| carried.seen);
 
-                (
-                    area,
-                    self.numbers_shown_on(at, settings),
-                    format!("{} · {} × {}", known.name(), mode.width, mode.height),
-                    main == Some(at),
-                )
+                Pictured {
+                    area: Area {
+                        origin: seen.unwrap_or(area.origin),
+                        ..*area
+                    },
+                    name: known.name().to_owned(),
+                    numbers: self.numbers_shown_on(*at, settings),
+                    size: format!("{} × {}", mode.width, mode.height),
+                    is_main: main == Some(*at),
+                    is_held: seen.is_some(),
+                }
             })
             .collect();
+        let landing = carried.map(|(held, carried)| {
+            let area = Area {
+                origin: carried.lands,
+                ..held.began
+            };
+
+            Landing {
+                area,
+                guides: guides(area, &all_but(held.at, &arranged)),
+            }
+        });
 
         Some(Map {
             screens,
-            picked: standing.iter().position(|at| *at == picked),
+            picked: arranged.iter().position(|(at, _)| *at == picked),
+            landing,
             whole,
+            paper: Rc::clone(&self.paper),
         })
     }
 
-    pub fn stroke(&mut self, stroke: Stroke, settings: &Settings) -> Option<Change> {
-        let map = self.map(settings)?;
-
+    pub fn stroke(&mut self, stroke: Stroke, settings: &Settings) {
         match stroke {
-            Stroke::Begins { across, down } => {
-                let at = map.at(across, down)?;
-                let at = self.standing(settings).get(at).copied()?;
-
-                self.picked = Some(self.here[at].here.name.clone());
-                self.held = Some(Held {
-                    at,
-                    from: (across, down),
-                    moved: Point::default(),
-                });
-                None
-            }
-
-            Stroke::Goes { across, down } => {
-                let held = self.held.as_mut()?;
-                let (from, to) = (map.put(held.from), map.put((across, down)));
-
-                held.moved = Point {
-                    x: to.x - from.x,
-                    y: to.y - from.y,
-                };
-                None
-            }
+            Stroke::Begins { across, down } => self.take_hold((across, down), settings),
+            Stroke::Goes { across, down } => self.carry((across, down), settings),
 
             Stroke::Ends => {
-                let held = self.held.take()?;
+                let held = self.held.take();
 
-                (held.moved != Point::default() && map.screens.len() > 1)
-                    .then(|| self.put(held, settings))
+                if let Some((held, carried)) =
+                    held.and_then(|held| held.carried.map(|carried| (held, carried)))
+                {
+                    self.put(held.at, carried.lands, settings);
+                }
             }
 
-            Stroke::Over { .. } => None,
+            Stroke::Over { .. } => {}
+        }
+    }
+
+    fn take_hold(&mut self, from: (f32, f32), settings: &Settings) {
+        let found = self.map(settings).and_then(|map| map.at(from));
+        let Some((at, began)) = found.and_then(|at| self.arranged(settings).get(at).copied())
+        else {
+            return;
+        };
+
+        self.picked = Some(self.here[at].name().to_owned());
+        self.held = Some(Held {
+            at,
+            from,
+            began,
+            carried: None,
+        });
+    }
+
+    fn carry(&mut self, to: (f32, f32), settings: &Settings) {
+        const BEGINS_AFTER: f32 = 4.0;
+        const DRAWN_WITHIN: f32 = 9.0;
+
+        let (Some(held), Some(map)) = (self.held, self.map(settings)) else {
+            return;
+        };
+        let Paper { size, unit } = self.paper.get();
+
+        let scale = map.scale(size);
+        let (right, down) = ((to.0 - held.from.0) * size.0, (to.1 - held.from.1) * size.1);
+
+        if held.carried.is_none() && right.hypot(down) < BEGINS_AFTER * unit {
+            return;
+        }
+
+        let others = all_but(held.at, &self.arranged(settings));
+        let reach = (DRAWN_WITHIN * unit / scale) as i32;
+        let hand = moved(
+            held.began,
+            Point {
+                x: (right / scale).round() as i32,
+                y: (down / scale).round() as i32,
+            },
+        );
+
+        if let Some(lands) = landing(hand, &others, reach) {
+            self.held = Some(Held {
+                carried: Some(Carried {
+                    seen: drawn_to(hand.origin, lands, reach),
+                    lands,
+                }),
+                ..held
+            });
         }
     }
 
     pub fn steer(&mut self, steer: Steer, settings: &Settings) -> Option<Change> {
         match steer {
             Steer::Moves(towards) => {
-                let (at, others) = self.picked_among(settings)?;
-                let area = self.here[at].here.area();
-                let moved_already = match self.held {
-                    Some(held) if held.at == at => held.moved,
-                    _ => Point::default(),
-                };
+                let (at, area, others) = self.picked_among(settings)?;
 
-                let next = next_beside(moved(area, moved_already), &others, towards)?;
+                let next = next_beside(area, &others, towards)?;
 
-                self.held = Some(Held {
-                    at,
-                    from: (0.0, 0.0),
-                    moved: Point {
-                        x: next.x - area.origin.x,
-                        y: next.y - area.origin.y,
-                    },
-                });
+                self.held = None;
+                self.put(at, next, settings);
                 None
             }
 
-            Steer::Takes => {
-                let held = self.held.take()?;
-
-                (held.moved != Point::default()).then(|| self.put(held, settings))
-            }
+            Steer::Takes => self.apply(settings),
 
             Steer::Back => {
-                self.held = None;
+                self.leave();
                 None
             }
 
@@ -403,34 +545,24 @@ impl Screens {
         }
     }
 
-    fn picked_among(&self, settings: &Settings) -> Option<(usize, Vec<Area>)> {
-        let standing = self.standing(settings);
-        let picked = *standing.get(self.map(settings)?.picked?)?;
+    fn picked_among(&self, settings: &Settings) -> Option<(usize, Area, Vec<Area>)> {
+        let arranged = self.arranged(settings);
+        let (picked, area) = *arranged.get(self.map(settings)?.picked?)?;
 
-        let others: Vec<Area> = standing
-            .into_iter()
-            .filter(|at| *at != picked)
-            .map(|at| self.here[at].here.area())
-            .collect();
+        let others = all_but(picked, &arranged);
 
-        (!others.is_empty()).then_some((picked, others))
+        (!others.is_empty()).then_some((picked, area, others))
     }
 
     fn told(&self, settings: &Settings) -> String {
-        let Some((at, others)) = self.picked_among(settings) else {
+        let Some((at, area, _)) = self.picked_among(settings) else {
             return String::new();
         };
-        let held = self.held.filter(|held| held.at == at);
-        let area = held.map_or_else(
-            || self.here[at].here.area(),
-            |held| moved(self.here[at].here.area(), held.moved),
-        );
 
         let nearest = self
-            .standing(settings)
+            .arranged(settings)
             .into_iter()
-            .filter(|other| *other != at)
-            .zip(others)
+            .filter(|(other, _)| *other != at)
             .min_by_key(|(_, other)| apart(area, *other));
 
         let Some((other, against)) = nearest else {
@@ -442,100 +574,139 @@ impl Screens {
             (against, self.here[other].name()),
         );
 
-        match held {
-            Some(_) => words::screens_steer_pending(stands),
-            None => stands,
+        if self.draft.is_some() {
+            words::screens_steer_pending(stands)
+        } else {
+            stands
         }
     }
 
-    fn put(&self, held: Held, settings: &Settings) -> Change {
-        let others: Vec<(String, Area)> = self
-            .standing(settings)
-            .into_iter()
-            .filter(|at| *at != held.at)
-            .map(|at| (self.here[at].name().to_owned(), self.here[at].here.area()))
+    fn put(&mut self, at: usize, origin: Point, settings: &Settings) {
+        let arranged = self.arranged(settings);
+        let wished: Vec<Area> = arranged
+            .iter()
+            .map(|(other, area)| {
+                if *other == at {
+                    Area { origin, ..*area }
+                } else {
+                    *area
+                }
+            })
             .collect();
-        let around: Vec<Area> = others.iter().map(|(_, area)| *area).collect();
-
-        let known = &self.here[held.at];
-        let at = beside(moved(known.here.area(), held.moved), &around);
-
-        let stands: Vec<(String, Point)> = others
-            .into_iter()
-            .map(|(name, area)| (name, area.origin))
-            .chain([(known.name().to_owned(), at)])
+        let is_set: Vec<Area> = arranged
+            .iter()
+            .map(|(at, _)| self.here[*at].here.area())
             .collect();
+        let wished = mended(&wished);
 
-        Change::by(move |settings| {
-            for (name, at) in &stands {
-                settings.screens.entry(name.clone()).or_default().stands = Some(Stands::At(*at));
+        self.draft = (wished != mended(&is_set)).then(|| {
+            arranged
+                .iter()
+                .zip(wished)
+                .map(|((at, _), area)| (self.here[*at].name().to_owned(), area.origin))
+                .collect()
+        });
+    }
+
+    pub fn apply(&mut self, settings: &Settings) -> Option<Change> {
+        let draft = self.draft.take()?;
+        let by = on_the_desktop_of_those_gone(&draft, settings);
+
+        self.held = None;
+
+        for (name, origin) in &draft {
+            if let Some(known) = self.here.iter_mut().find(|known| known.name() == name) {
+                known.here.at = *origin;
             }
-        })
+        }
+
+        Some(Change::by(move |settings| {
+            for (name, origin) in &draft {
+                settings.screens.entry(name.clone()).or_default().stands =
+                    Some(Stands::At(Point {
+                        x: origin.x.saturating_add(by.x),
+                        y: origin.y.saturating_add(by.y),
+                    }));
+            }
+        }))
     }
 }
 
 impl Map {
-    fn scale(&self, within: (f32, f32)) -> f32 {
-        const FILLS: f32 = 0.66;
+    fn scale(&self, (wide, tall): (f32, f32)) -> f32 {
+        const FILLED_BY_ONE: f32 = 0.66;
+        const FILLED_BY_ALL: f32 = 0.94;
+        const ROOM_TO_LAND: f32 = 1.6;
 
-        let share = |room: f32, length: i32| room * FILLS / length.max(1) as f32;
+        let largest = |length: fn(&Pictured) -> i32| {
+            self.screens.iter().map(length).max().unwrap_or_default() as f32
+        };
+        let (filled, room) = if self.screens.len() > 1 {
+            (FILLED_BY_ALL, ROOM_TO_LAND)
+        } else {
+            (FILLED_BY_ONE, 0.0)
+        };
 
-        share(within.0, self.whole.size.width).min(share(within.1, self.whole.size.height))
+        let share = |length: f32, whole: i32, largest: f32| {
+            length * filled / (whole as f32 + room * largest).max(1.0)
+        };
+
+        share(
+            wide,
+            self.whole.size.width,
+            largest(|screen| screen.area.size.width),
+        )
+        .min(share(
+            tall,
+            self.whole.size.height,
+            largest(|screen| screen.area.size.height),
+        ))
     }
 
-    fn put(&self, (across, down): (f32, f32)) -> Point {
-        let (wide, tall) = SEEN_AS;
-        let scale = self.scale(SEEN_AS);
+    fn put(&self, at: Point, within: Rect) -> (f32, f32) {
+        let scale = self.scale((within.width, within.height));
+        let from_the_middle = |at: i32, from: i32, length: i32| {
+            (at as f32 - from as f32 - length as f32 / 2.0) * scale
+        };
+        let Area { origin, size } = self.whole;
 
-        Point {
-            x: (across * wide / scale) as i32,
-            y: (down * tall / scale) as i32,
-        }
+        (
+            (within.x + within.width / 2.0 + from_the_middle(at.x, origin.x, size.width)).round(),
+            (within.y + within.height / 2.0 + from_the_middle(at.y, origin.y, size.height)).round(),
+        )
     }
 
     fn shown(&self, area: Area, within: Rect) -> Rect {
-        let across = within.width / SEEN_AS.0;
-        let scale = self.scale(SEEN_AS) * across;
-        let down = within.height / SEEN_AS.1 / across;
-        let middle = |from: i32, length: i32| from as f32 + length as f32 / 2.0;
-        let (middle_x, middle_y) = (
-            middle(self.whole.origin.x, self.whole.size.width),
-            middle(self.whole.origin.y, self.whole.size.height),
+        let (left, top) = self.put(area.origin, within);
+        let (right, bottom) = self.put(
+            Point {
+                x: area.right(),
+                y: area.bottom(),
+            },
+            within,
         );
 
-        let scale_down = scale * down;
-
-        Rect::new(
-            (within.x + within.width / 2.0 + (area.origin.x as f32 - middle_x) * scale).round(),
-            (within.y + within.height / 2.0 + (area.origin.y as f32 - middle_y) * scale_down)
-                .round(),
-            (area.size.width as f32 * scale).round(),
-            (area.size.height as f32 * scale_down).round(),
-        )
+        Rect::new(left, top, right - left, bottom - top)
     }
 
-    fn at(&self, across: f32, down: f32) -> Option<usize> {
-        let within = Rect::new(0.0, 0.0, 1.0, 1.0);
+    fn at(&self, (across, down): (f32, f32)) -> Option<usize> {
+        let (wide, tall) = self.paper.get().size;
 
-        self.screens
-            .iter()
-            .rposition(|(area, ..)| self.shown_in_shares(*area, within).holds(across, down))
-    }
+        let within = Rect::new(0.0, 0.0, wide, tall);
 
-    fn shown_in_shares(&self, area: Area, _: Rect) -> Rect {
-        let within = Rect::new(0.0, 0.0, SEEN_AS.0, SEEN_AS.1);
-        let shown = self.shown(area, within);
-
-        Rect::new(
-            shown.x / SEEN_AS.0,
-            shown.y / SEEN_AS.1,
-            shown.width / SEEN_AS.0,
-            shown.height / SEEN_AS.1,
-        )
+        self.screens.iter().rposition(|screen| {
+            self.shown(screen.area, within)
+                .holds(across * wide, down * tall)
+        })
     }
 
     fn draw(&self, within: Rect, on: &mut Sketch<'_>) {
         const APART: f32 = 18.0;
+
+        self.paper.set(Paper {
+            size: (within.width, within.height),
+            unit: on.of(1.0),
+        });
 
         let wear = *on.wear;
         let radius = on.of(11.0);
@@ -561,7 +732,19 @@ impl Map {
 
         on.border(within, wear.line, radius, thin);
 
-        let outer = on.clip_within(within);
+        let outer = on.clip_within(within.inset(thin));
+
+        on.come(Coming {
+            is_there: true,
+            is_held: true,
+            ..Coming::from(Entrance::Of(named("the map of the screens")), (0.0, 0.0))
+                .at((within.x, within.y))
+        });
+
+        if let Some(landing) = &self.landing {
+            self.draw_where_it_lands(landing.area, ground, within, on);
+            self.draw_the_guides(&landing.guides, true, within, on);
+        }
 
         for (place, screen) in self.screens.iter().enumerate() {
             if Some(place) != self.picked {
@@ -573,49 +756,109 @@ impl Map {
             self.draw_a_screen(screen, true, within, on);
         }
 
+        if let Some(landing) = &self.landing {
+            self.draw_the_guides(&landing.guides, false, within, on);
+        }
+
+        on.entered();
         on.clip_to(outer);
     }
 
-    fn draw_a_screen(
+    fn draw_where_it_lands(&self, area: Area, ground: Rgb, within: Rect, on: &mut Sketch<'_>) {
+        let wear = *on.wear;
+        let glides = |part: &str, rect, colour, radius| Moving::Gliding {
+            who: Glider::Of(named(("where a screen lands", part))),
+            along: Along::Both,
+            rect,
+            tint: Tint::solid(colour),
+            radius,
+            is_held: false,
+        };
+        let rect = self.shown(area, within).inset(on.of(1.0));
+        let (radius, thick) = (on.of(7.0), on.of(2.0));
+
+        on.moving(glides(
+            "edge",
+            rect,
+            mixed(ground, wear.accent, 0.6),
+            radius,
+        ));
+        on.moving(glides(
+            "ground",
+            rect.inset(thick),
+            mixed(ground, wear.accent, 0.12),
+            radius - thick,
+        ));
+    }
+
+    fn draw_the_guides(
         &self,
-        (area, number, about, is_main): &(Area, String, String, bool),
-        is_picked: bool,
+        guides: &[Guide],
+        lie_in_the_middle: bool,
         within: Rect,
         on: &mut Sketch<'_>,
     ) {
+        const THICK: f32 = 2.0;
+        const PAST_THE_ENDS: f32 = 14.0;
+
+        let thick = on.of(THICK);
+        let past = on.of(PAST_THE_ENDS);
+        let colour = on.wear.accent_ink;
+
+        for guide in guides
+            .iter()
+            .filter(|guide| guide.lies_in_the_middle == lie_in_the_middle)
+        {
+            let (left, top) = self.put(guide.from, within);
+            let (right, bottom) = self.put(guide.to, within);
+            let middle = (thick / 2.0).round();
+
+            let line = if guide.from.y == guide.to.y {
+                Rect::new(left - past, top - middle, right - left + 2.0 * past, thick)
+            } else {
+                Rect::new(left - middle, top - past, thick, bottom - top + 2.0 * past)
+            };
+
+            on.fill(line, colour, 0.0);
+        }
+    }
+
+    fn draw_a_screen(&self, screen: &Pictured, is_picked: bool, within: Rect, on: &mut Sketch<'_>) {
         const BAR: f32 = 8.0;
+        const ASIDE: f32 = 8.0;
+        const ABOVE: f32 = 8.0;
+        const BETWEEN: f32 = 13.0;
+        const CASTS: f32 = 18.0;
 
         let wear = *on.wear;
-        let rect = self.shown(*area, within).inset(on.of(1.0));
-        let radius = on.of(7.0);
-        let thick = on.of(2.0);
+        let rect = self.shown(screen.area, within).inset(on.of(1.0));
+        let (radius, thick) = (on.of(7.0), on.of(2.0));
         let (ground, edge) = if is_picked {
             (mixed(wear.ground, wear.accent, 0.2), wear.accent)
         } else {
             (wear.lifted, wear.off)
         };
-        let half = (rect.height / 2.0).round();
-        let height = on.of(26.0);
-
-        let above = Rect {
-            y: rect.y + half - height,
-            height,
-            ..rect
-        };
-        let aside = on.of(8.0);
-        let below = Rect {
-            x: rect.x + aside,
-            y: rect.y + half,
-            width: rect.width - 2.0 * aside,
-            height,
+        let glides = |part: &str, rect, colour, radius| Moving::Gliding {
+            who: Glider::Of(named(("a screen on the map", &screen.name, part))),
+            along: Along::Both,
+            rect,
+            tint: Tint::solid(colour),
+            radius,
+            is_held: screen.is_held,
         };
 
-        on.fill(rect, ground, radius);
+        if screen.is_held {
+            on.shade(rect, on.of(CASTS), 0.26);
+        }
 
-        if *is_main {
+        on.moving(glides("edge", rect, edge, radius));
+        on.moving(glides("ground", rect.inset(thick), ground, radius - thick));
+
+        if screen.is_main {
             let bar = on.of(BAR);
 
-            on.fill(
+            on.moving(glides(
+                "main",
                 Rect {
                     x: rect.x + thick,
                     y: rect.bottom() - bar,
@@ -624,32 +867,93 @@ impl Map {
                 },
                 mixed(ground, wear.accent, 0.7),
                 0.0,
+            ));
+        }
+
+        let room = Rect {
+            x: rect.x + on.of(ASIDE),
+            width: rect.width - 2.0 * on.of(ASIDE),
+            height: rect.height - if screen.is_main { on.of(BAR) } else { 0.0 },
+            ..rect
+        };
+        let (number, name) = (
+            on.measure.letters(Size::Large).capital,
+            on.measure.letters(Size::Small).capital,
+        );
+
+        let both = number + on.of(BETWEEN) + name;
+        let whole = format!("{} · {}", screen.name, screen.size);
+
+        let below = [whole.as_str(), &screen.name].into_iter().find(|text| {
+            both + 2.0 * on.of(ABOVE) <= room.height
+                && on.measure.width_as(Size::Small, false, text) <= room.width
+        });
+        let tall = if below.is_some() { both } else { number };
+        let line = Rect {
+            y: room.y + (room.height - tall) / 2.0,
+            height: number,
+            ..room
+        };
+        let middle = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+
+        on.come(Coming {
+            is_there: true,
+            is_held: screen.is_held,
+            ..Coming::from(
+                Entrance::Of(named(("what a screen is called", &screen.name))),
+                (0.0, 0.0),
+            )
+            .at((middle.0 - within.x, middle.1 - within.y))
+        });
+        on.middle(
+            line,
+            &screen.numbers,
+            Ink::of(wear.text, ground).sized(Size::Large).bold(),
+        );
+
+        if let Some(below) = below {
+            on.middle(
+                Rect {
+                    y: line.y + both - name,
+                    height: name,
+                    ..line
+                },
+                below,
+                Ink::of(wear.faint, ground).small(),
             );
         }
 
-        on.border(rect, edge, radius, thick);
-        on.middle(
-            above,
-            number,
-            Ink::of(wear.text, ground).sized(Size::Large).bold(),
-        );
-        on.middle(below, about, Ink::of(wear.faint, ground).small());
+        on.entered();
     }
 }
 
-fn joined(first: Area, second: Area) -> Area {
-    let origin = Point {
-        x: first.origin.x.min(second.origin.x),
-        y: first.origin.y.min(second.origin.y),
-    };
+fn all_but(at: usize, arranged: &[(usize, Area)]) -> Vec<Area> {
+    arranged
+        .iter()
+        .filter(|(other, _)| *other != at)
+        .map(|(_, area)| *area)
+        .collect()
+}
 
-    Area {
-        origin,
-        size: Covered {
-            width: first.right().max(second.right()) - origin.x,
-            height: first.bottom().max(second.bottom()) - origin.y,
-        },
-    }
+fn on_the_desktop_of_those_gone(draft: &[(String, Point)], settings: &Settings) -> Point {
+    let moved: Vec<Point> = draft
+        .iter()
+        .filter_map(|(name, origin)| match settings.screens.get(name)?.stands {
+            Some(Stands::At(stored)) => Some(Point {
+                x: stored.x.saturating_sub(origin.x),
+                y: stored.y.saturating_sub(origin.y),
+            }),
+
+            _ => None,
+        })
+        .collect();
+
+    moved
+        .iter()
+        .rev()
+        .max_by_key(|by| moved.iter().filter(|other| other == by).count())
+        .copied()
+        .unwrap_or_default()
 }
 
 const fn moved(area: Area, by: Point) -> Area {
@@ -659,151 +963,6 @@ const fn moved(area: Area, by: Point) -> Area {
             y: area.origin.y + by.y,
         },
         ..area
-    }
-}
-
-fn beside(area: Area, others: &[Area]) -> Point {
-    let Covered { width, height } = area.size;
-    let along = |at: i32, length: i32, from: i32, until: i32| {
-        let inner = at.clamp(from - length + NEAR, until - NEAR);
-        let ends = [from, until - length];
-
-        ends.into_iter()
-            .find(|end| (end - inner).abs() < NEAR)
-            .unwrap_or(inner)
-    };
-
-    let overlaps = |at: Point| {
-        others.iter().any(|other| {
-            at.x < other.right()
-                && other.origin.x < at.x + width
-                && at.y < other.bottom()
-                && other.origin.y < at.y + height
-        })
-    };
-
-    others
-        .iter()
-        .flat_map(|other| {
-            let y = along(area.origin.y, height, other.origin.y, other.bottom());
-            let x = along(area.origin.x, width, other.origin.x, other.right());
-
-            [
-                Point {
-                    x: other.origin.x - width,
-                    y,
-                },
-                Point {
-                    x: other.right(),
-                    y,
-                },
-                Point {
-                    x,
-                    y: other.origin.y - height,
-                },
-                Point {
-                    x,
-                    y: other.bottom(),
-                },
-            ]
-        })
-        .filter(|at| !overlaps(*at))
-        .min_by_key(|at| {
-            let (x, y) = (
-                i64::from(at.x - area.origin.x),
-                i64::from(at.y - area.origin.y),
-            );
-
-            x * x + y * y
-        })
-        .unwrap_or(area.origin)
-}
-
-fn apart(one: Area, two: Area) -> i64 {
-    let across = i64::from(
-        (two.origin.x - one.right())
-            .max(one.origin.x - two.right())
-            .max(0),
-    );
-    let down = i64::from(
-        (two.origin.y - one.bottom())
-            .max(one.origin.y - two.bottom())
-            .max(0),
-    );
-
-    across * across + down * down
-}
-
-fn next_beside(area: Area, others: &[Area], towards: Towards) -> Option<Point> {
-    const ASIDE_COUNTS: i64 = 3;
-
-    let Covered { width, height } = area.size;
-    let lined_up = |from: i32, until: i32, length: i32| {
-        [from, from + (until - from - length) / 2, until - length]
-    };
-
-    let overlaps = |at: Point| {
-        others.iter().any(|other| {
-            at.x < other.right()
-                && other.origin.x < at.x + width
-                && at.y < other.bottom()
-                && other.origin.y < at.y + height
-        })
-    };
-
-    others
-        .iter()
-        .flat_map(|other| {
-            let beside = lined_up(other.origin.y, other.bottom(), height)
-                .into_iter()
-                .flat_map(|y| [other.origin.x - width, other.right()].map(|x| Point { x, y }));
-            let above_or_below = lined_up(other.origin.x, other.right(), width)
-                .into_iter()
-                .flat_map(|x| [other.origin.y - height, other.bottom()].map(|y| Point { x, y }));
-
-            beside.chain(above_or_below)
-        })
-        .filter(|at| !overlaps(*at))
-        .filter_map(|at| {
-            let (x, y) = (at.x - area.origin.x, at.y - area.origin.y);
-
-            let (along, aside) = match towards {
-                Towards::Left => (-x, y),
-                Towards::Right => (x, y),
-                Towards::Up => (-y, x),
-                Towards::Down => (y, x),
-            };
-
-            (along > 0).then(|| (i64::from(along) + ASIDE_COUNTS * i64::from(aside.abs()), at))
-        })
-        .min_by_key(|(far, at)| (*far, at.x, at.y))
-        .map(|(_, at)| at)
-}
-
-fn stands_to((area, screen): (Area, &str), (other, name): (Area, &str)) -> String {
-    let level = |from: i32, length: i32| 2 * from + length;
-    let tops = area.origin.y == other.origin.y;
-    let middles =
-        level(area.origin.y, area.size.height) == level(other.origin.y, other.size.height);
-    let bottoms = area.bottom() == other.bottom();
-
-    if area.right() <= other.origin.x || area.origin.x >= other.right() {
-        let is_left = area.right() <= other.origin.x;
-
-        match (is_left, tops, middles, bottoms) {
-            (true, true, ..) => words::screens_left_tops_level(name, screen),
-            (true, _, true, _) => words::screens_left_middles_level(name, screen),
-            (true, .., true) => words::screens_left_bottoms_level(name, screen),
-            (true, ..) => words::screens_left(name, screen),
-            (false, true, ..) => words::screens_right_tops_level(name, screen),
-            (false, _, true, _) => words::screens_right_middles_level(name, screen),
-            (false, .., true) => words::screens_right_bottoms_level(name, screen),
-            (false, ..) => words::screens_right(name, screen),
-        }
-    } else if area.bottom() <= other.origin.y {
-        words::screens_above(name, screen)
-    } else {
-        words::screens_below(name, screen)
     }
 }
 
@@ -854,43 +1013,50 @@ fn of_the_screens(sheet: &mut Sheet, app: &SettingsApp) {
         return;
     };
     let several = screens.here.len() > 1;
+
     let map = Element::Drawn(Drawn {
         wide: None,
-        tall: MAP,
+        tall: if several { TALL } else { TALL_FOR_ONE },
         draw: Rc::new(move |within, on| map.draw(within, on)),
     })
     .stroked(Message::Stroke);
 
+    let is_drafted = screens.draft.is_some();
     let map = if several {
         map.steered(Steered {
             key: "screens".to_owned(),
             name: words::screens_arrange().to_owned(),
             told: screens.told(&app.settings),
-            is_holding: screens.held.is_some(),
+            is_holding: is_drafted,
             said: Rc::new(Message::Steer),
         })
     } else {
         map
     };
-    let hint = if screens.held.is_some() {
-        words::screens_steer_keys()
-    } else if several {
-        words::screens_main_strip_hint()
-    } else {
-        words::screens_another_hint()
+    let hint = match (several, is_drafted) {
+        (false, _) => words::screens_another_hint(),
+        (true, false) => words::screens_arrange_hint(),
+        (true, true) => words::screens_not_applied(),
     };
+    let mut foot = vec![
+        Element::button(words::screens_show_numbers(), Message::ShowTheNumbers),
+        Element::toned(hint, Tone::Faint),
+        Element::Spread,
+    ];
 
-    sheet.free(
-        "",
-        Element::column(vec![
-            map,
-            Element::row(vec![
-                Element::toned(hint, Tone::Faint),
-                Element::Spread,
-                Element::button(words::screens_show_numbers(), Message::ShowTheNumbers),
-            ]),
-        ]),
-    );
+    if is_drafted {
+        foot.extend([
+            Element::button(words::screens_reset(), Message::ResetTheArrangement),
+            Element::Button(Button {
+                text: words::screens_apply().to_owned(),
+                icon: None,
+                is_main: true,
+                means: Some(Message::ApplyTheArrangement),
+            }),
+        ]);
+    }
+
+    sheet.free("", Element::column(vec![map, Element::row(foot)]));
 
     if several {
         sheet.free("", tabs(screens, picked));
@@ -1395,7 +1561,7 @@ mod tests {
         wayland::{ModeHere, ScreenHere},
     };
 
-    use super::{Known, Light, Screens, beside, mode_of, of_games};
+    use super::{Known, Light, Paper, Rect, Screens, mode_of, of_games};
     use crate::{
         Message,
         colour_profiles::tests::{Folder, profile},
@@ -1403,13 +1569,18 @@ mod tests {
         words,
     };
 
-    fn screens() -> Screens {
-        let known = |name: &str, x, width, height| Known {
+    fn standing_at(
+        name: &str,
+        (x, y): (i32, i32),
+        (width, height): (i32, i32),
+        scale: f64,
+    ) -> Known {
+        Known {
             here: ScreenHere {
                 name: name.to_owned(),
                 is_on: true,
-                scale: 1.0,
-                at: Point { x, y: 0 },
+                scale,
+                at: Point { x, y },
                 current: Some(ModeHere {
                     width,
                     height,
@@ -1418,14 +1589,75 @@ mod tests {
                 ..ScreenHere::default()
             },
             takes_hdr: false,
-        };
+        }
+    }
 
+    fn screens() -> Screens {
         Screens {
             here: vec![
-                known("DP-1", 0, 2560, 1440),
-                known("DP-2", 2560, 1920, 1080),
+                standing_at("DP-1", (0, 0), (2560, 1440), 1.0),
+                standing_at("DP-2", (2560, 0), (1920, 1080), 1.0),
             ],
             ..Screens::default()
+        }
+    }
+
+    fn three_of_mixed_scales() -> Screens {
+        Screens {
+            here: vec![
+                standing_at("eDP-1", (0, 400), (2560, 1600), 1.5),
+                standing_at("DP-1", (1707, 0), (3840, 2160), 1.25),
+                standing_at("DP-2", (4779, 648), (1920, 1080), 1.0),
+            ],
+            ..Screens::default()
+        }
+    }
+
+    fn carry(screens: &mut Screens, settings: &Settings, name: &str, (x, y): (i32, i32)) {
+        let map = screens.map(settings).unwrap();
+        let Paper {
+            size: (wide, tall), ..
+        } = screens.paper.get();
+        let pictured = map
+            .screens
+            .iter()
+            .find(|screen| screen.name == name)
+            .unwrap();
+
+        let shown = map.shown(pictured.area, Rect::new(0.0, 0.0, wide, tall));
+        let (across, down) = (
+            (shown.x + shown.width / 2.0) / wide,
+            (shown.y + shown.height / 2.0) / tall,
+        );
+        let scale = map.scale((wide, tall));
+
+        screens.stroke(Stroke::Begins { across, down }, settings);
+        screens.stroke(
+            Stroke::Goes {
+                across: across + x as f32 * scale / wide,
+                down: down + y as f32 * scale / tall,
+            },
+            settings,
+        );
+    }
+
+    fn drag(screens: &mut Screens, settings: &Settings, name: &str, by: (i32, i32)) {
+        carry(screens, settings, name, by);
+        screens.stroke(Stroke::Ends, settings);
+    }
+
+    fn lie(screens: &Screens, settings: &Settings) -> Vec<(i32, i32)> {
+        screens
+            .arranged(settings)
+            .iter()
+            .map(|(_, area)| (area.origin.x, area.origin.y))
+            .collect()
+    }
+
+    fn stored(settings: &Settings, name: &str) -> Option<(i32, i32)> {
+        match settings.screens.get(name)?.stands {
+            Some(Stands::At(at)) => Some((at.x, at.y)),
+            _ => None,
         }
     }
 
@@ -1446,64 +1678,138 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_let_go_of_lies_against_the_nearest_edge_of_another() {
-        let first = Area::new(0, 0, 2560, 1440);
-
-        for (dropped, at) in [
-            (Area::new(2700, 330, 1920, 1080), (2560, 360)),
-            (Area::new(-2300, 20, 1920, 1080), (-1920, 0)),
-            (Area::new(300, 1300, 1920, 1080), (300, 1440)),
-            (Area::new(700, -900, 1920, 1080), (640, -1080)),
-        ] {
-            let put = beside(dropped, &[first]);
-
-            assert_eq!((put.x, put.y), at);
-        }
-    }
-
-    #[test]
-    fn a_screen_is_picked_and_dragged_to_the_other_side() {
-        let mut screens = screens();
+    fn screens_dragged_one_after_another_are_set_by_one_change_once_it_is_applied() {
+        let mut screens = three_of_mixed_scales();
         let mut settings = Settings::default();
 
-        assert!(
-            screens
-                .stroke(
-                    Stroke::Begins {
-                        across: 0.65,
-                        down: 0.4
-                    },
-                    &settings
-                )
-                .is_none()
-        );
-        assert_eq!(screens.picked(), Some(1));
+        drag(&mut screens, &settings, "DP-2", (-6000, 0));
 
-        screens.stroke(
-            Stroke::Goes {
-                across: 0.2,
-                down: 0.4,
-            },
-            &settings,
-        );
-        screens
-            .stroke(Stroke::Ends, &settings)
-            .unwrap()
-            .make(&mut settings);
+        assert_eq!(screens.picked(), Some(2));
+        assert_eq!(lie(&screens, &settings), [(1920, 400), (3627, 0), (0, 648)]);
 
-        let Some(Stands::At(at)) = settings.screens["DP-2"].stands else {
-            panic!("it stands nowhere");
-        };
+        drag(&mut screens, &settings, "eDP-1", (0, -3000));
 
-        assert!(at.x < 0, "{at:?}");
-        assert_eq!(
-            settings.screens["DP-1"].stands,
-            Some(Stands::At(Point { x: 0, y: 0 }))
-        );
+        let drafted = lie(&screens, &settings);
+
+        assert_eq!(settings, Settings::default());
+
+        let change = screens.apply(&settings).unwrap();
+
+        change.make(&mut settings);
+
+        assert_eq!(screens.draft, None);
+        assert_eq!(lie(&screens, &settings), drafted);
+
+        for (name, at) in ["eDP-1", "DP-1", "DP-2"].into_iter().zip(drafted) {
+            assert_eq!(stored(&settings, name), Some(at));
+        }
+
+        assert!(screens.apply(&settings).is_none());
     }
 
     #[test]
-    fn a_screen_is_arranged_by_the_arrows_and_stands_there_once_enter_takes_it() {
+    fn a_screen_follows_the_hand_and_shows_where_it_lands_while_the_others_stay() {
+        let mut screens = screens();
+        let settings = Settings::default();
+
+        carry(&mut screens, &settings, "DP-2", (400, 700));
+
+        let map = screens.map(&settings).unwrap();
+        let hand = map.screens[1].area.origin;
+
+        assert!(
+            (hand.x - 2960).abs() < 10 && (hand.y - 700).abs() < 10,
+            "{hand:?}"
+        );
+        assert!(map.screens[1].is_held && !map.screens[0].is_held);
+        assert_eq!(map.screens[0].area, Area::new(0, 0, 2560, 1440));
+
+        let lands = map.landing.unwrap().area.origin;
+
+        assert_eq!((lands.x, lands.y), (2560, hand.y));
+        assert_eq!(screens.draft, None);
+
+        screens.stroke(Stroke::Ends, &settings);
+
+        assert!(screens.map(&settings).unwrap().landing.is_none());
+        assert_eq!(lie(&screens, &settings), [(0, 0), (2560, hand.y)]);
+    }
+
+    #[test]
+    fn a_click_that_trembles_picks_a_screen_and_moves_none() {
+        let mut screens = screens();
+        let settings = Settings::default();
+
+        drag(&mut screens, &settings, "DP-2", (20, 20));
+
+        assert_eq!(screens.picked(), Some(1));
+        assert_eq!(screens.draft, None);
+    }
+
+    #[test]
+    fn the_screens_left_by_the_middle_one_move_up_to_each_other() {
+        let at = |name, x| standing_at(name, (x, 0), (2560, 1440), 1.0);
+        let mut screens = Screens {
+            here: vec![at("DP-1", 0), at("DP-2", 2560), at("DP-3", 5120)],
+            ..Screens::default()
+        };
+        let settings = Settings::default();
+
+        drag(&mut screens, &settings, "DP-2", (-2560, -1500));
+
+        assert_eq!(lie(&screens, &settings), [(0, 1440), (0, 0), (2560, 1440)]);
+
+        drag(&mut screens, &settings, "DP-2", (6000, 1500));
+
+        assert_eq!(lie(&screens, &settings), [(0, 0), (5120, 0), (2560, 0)]);
+
+        drag(&mut screens, &settings, "DP-3", (6000, 0));
+
+        assert_eq!(screens.draft, None);
+    }
+
+    #[test]
+    fn what_is_put_back_where_it_was_leaves_nothing_to_apply() {
+        let mut screens = screens();
+        let settings = Settings::default();
+
+        drag(&mut screens, &settings, "DP-2", (-5000, 0));
+
+        assert!(screens.draft.is_some());
+
+        drag(&mut screens, &settings, "DP-2", (5000, 0));
+
+        assert_eq!(screens.draft, None);
+    }
+
+    #[test]
+    fn a_screen_that_is_off_keeps_its_place_beside_those_that_are_arranged() {
+        let mut screens = three_of_mixed_scales();
+        let mut settings = Settings::default();
+
+        for (name, at) in [
+            ("eDP-1", (0, 400)),
+            ("DP-1", (1707, 0)),
+            ("DP-2", (4779, 648)),
+        ] {
+            settings.screens.entry(name.to_owned()).or_default().stands =
+                Some(Stands::At(Point { x: at.0, y: at.1 }));
+        }
+
+        screens.here[0].here.is_on = false;
+        screens.here[1].here.at = Point::default();
+        screens.here[2].here.at = Point { x: 3072, y: 648 };
+
+        drag(&mut screens, &settings, "DP-2", (-3072, 1500));
+        screens.apply(&settings).unwrap().make(&mut settings);
+
+        assert_eq!(stored(&settings, "eDP-1"), Some((0, 400)));
+        assert_eq!(stored(&settings, "DP-1"), Some((1707, 0)));
+        assert_eq!(stored(&settings, "DP-2"), Some((1707, 1728)));
+    }
+
+    #[test]
+    fn screens_are_arranged_by_the_arrows_and_stand_there_once_enter_applies_them() {
         let mut screens = screens();
         let mut settings = Settings::default();
 
@@ -1514,17 +1820,18 @@ mod tests {
             "DP-2 is right of DP-1, aligned at the top"
         );
 
-        assert!(
-            screens
-                .steer(Steer::Moves(Towards::Left), &settings)
-                .is_none()
-        );
+        let moves = |screens: &mut Screens, towards, settings: &Settings| {
+            assert!(screens.steer(Steer::Moves(towards), settings).is_none());
+        };
+
+        moves(&mut screens, Towards::Left, &settings);
+
         assert_eq!(
             screens.told(&settings),
-            "DP-2 is left of DP-1, aligned at the top. Press Enter to apply, Esc to cancel."
+            "DP-2 is left of DP-1, aligned at the top. Press Enter to apply, Esc to reset."
         );
 
-        screens.steer(Steer::Moves(Towards::Down), &settings);
+        moves(&mut screens, Towards::Down, &settings);
 
         assert!(screens.told(&settings).contains("centered"));
 
@@ -1536,36 +1843,67 @@ mod tests {
         );
         assert!(screens.steer(Steer::Takes, &settings).is_none());
 
-        screens.steer(Steer::Moves(Towards::Up), &settings);
+        moves(&mut screens, Towards::Up, &settings);
+
+        assert!(
+            screens
+                .told(&settings)
+                .starts_with("DP-2 is above DP-1, aligned on the right")
+        );
+
         screens
             .steer(Steer::Takes, &settings)
             .unwrap()
             .make(&mut settings);
 
-        let Some(Stands::At(at)) = settings.screens["DP-2"].stands else {
-            panic!("it stands nowhere");
-        };
-
-        assert_eq!(at.y, -1080, "{at:?}");
+        assert_eq!(stored(&settings, "DP-1"), Some((0, 1080)));
+        assert_eq!(stored(&settings, "DP-2"), Some((640, 0)));
     }
 
     #[test]
-    fn a_held_screen_is_let_go_of_where_the_screens_change() {
-        let mut screens = screens();
+    fn what_is_drafted_is_dropped_where_the_screens_change_and_kept_where_they_do_not() {
         let settings = Settings::default();
+        let drafted = || {
+            let mut screens = three_of_mixed_scales();
 
-        screens.steer(Steer::Moves(Towards::Down), &settings);
+            drag(&mut screens, &settings, "DP-2", (-6000, 0));
 
-        assert!(screens.held.is_some());
-
-        screens.become_here(vec![screens.here[1].clone()]);
-
-        assert!(screens.held.is_none());
-        assert!(
+            assert!(screens.draft.is_some());
             screens
-                .steer(Steer::Moves(Towards::Down), &settings)
-                .is_none()
-        );
+        };
+
+        let change = |change: fn(&mut Vec<Known>)| {
+            let mut screens = drafted();
+
+            let mut here = screens.here.clone();
+
+            change(&mut here);
+            carry(&mut screens, &settings, "DP-1", (500, 500));
+            screens.become_here(here);
+            (screens.draft.is_some(), screens.held.is_some())
+        };
+
+        assert_eq!(change(|_| {}), (true, true));
+        assert_eq!(change(|here| here[0].takes_hdr = true), (true, true));
+        assert_eq!(change(|here| _ = here.pop()), (false, false));
+        assert_eq!(change(|here| here[0].here.is_on = false), (false, false));
+        assert_eq!(change(|here| here[0].here.scale = 2.0), (false, false));
+
+        let mut screens = drafted();
+        let mut repeating = settings.clone();
+
+        screens.mind(&repeating);
+
+        assert!(screens.draft.is_some());
+
+        repeating
+            .screens
+            .entry("DP-2".to_owned())
+            .or_default()
+            .repeats = Some("DP-1".to_owned());
+        screens.mind(&repeating);
+
+        assert!(screens.draft.is_none());
     }
 
     #[test]
@@ -1582,14 +1920,14 @@ mod tests {
         let map = screens.map(&settings).unwrap();
 
         assert_eq!(map.screens.len(), 1);
-        assert_eq!(map.screens[0].1, "1 · 2");
+        assert_eq!(map.screens[0].numbers, "1 · 2");
         assert_eq!(map.picked, Some(0));
         assert_eq!(map.whole, Area::new(0, 0, 2560, 1440));
         assert_eq!(screens.main(&settings), Some(0));
 
         screens.here[0].here.is_on = false;
 
-        assert_eq!(screens.map(&settings).unwrap().screens[0].1, "2");
+        assert_eq!(screens.map(&settings).unwrap().screens[0].numbers, "2");
         assert_eq!(screens.main(&settings), Some(1));
     }
 

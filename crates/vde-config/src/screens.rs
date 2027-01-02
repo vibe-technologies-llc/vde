@@ -101,6 +101,7 @@ impl Screen {
             (
                 (screen.is_on, screen.is_hdr, screen.turned, screen.range),
                 (screen.mode, screen.scale, screen.varies),
+                screen.stands.clone(),
             )
         };
 
@@ -368,6 +369,17 @@ mod tests {
 
         assert!(after.may_not_be_seen_as(&before));
         assert!(!before.may_not_be_seen_as(&before));
+    }
+
+    #[test]
+    fn a_screen_that_stands_elsewhere_is_asked_about() {
+        let before = Screen::default();
+        let after = Screen {
+            stands: Some(Stands::At(Point { x: 2560, y: 0 })),
+            ..Screen::default()
+        };
+
+        assert!(after.may_not_be_seen_as(&before));
     }
 
     #[test]

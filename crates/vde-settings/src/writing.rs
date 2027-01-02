@@ -233,8 +233,8 @@ pub fn end(child: Option<Child>) {
 mod tests {
     use std::{env, fs, process};
 
-    use vde_config::{Lock, Screen, Settings};
-    use vde_core::Edge;
+    use vde_config::{Lock, Screen, Settings, Stands};
+    use vde_core::{Edge, Point};
     use vde_theme::Appearance;
 
     use super::keep_under;
@@ -291,6 +291,39 @@ mod tests {
         trial.take_back().unwrap();
 
         assert_eq!(Settings::read(&path).unwrap().screens["DP-1"], scaled);
+
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn screens_that_stand_elsewhere_are_asked_about_and_go_back_together() {
+        let folder = env::temp_dir().join(format!("vde-settings-stands-{}", process::id()));
+        let path = folder.join("settings.toml");
+        let arrange = Change::by(|settings| {
+            for (name, x) in [("DP-1", 2560), ("DP-2", 0)] {
+                settings.screens.entry(name.to_owned()).or_default().stands =
+                    Some(Stands::At(Point { x, y: 0 }));
+            }
+        });
+
+        let (after, trial) = keep_under(&Lock::on(&path).unwrap(), &arrange).unwrap();
+        let trial = trial.expect("a trial for screens that stand elsewhere");
+
+        assert_eq!(Settings::read(&path).unwrap().screens, after.screens);
+
+        trial.take_back().unwrap();
+
+        let screens = Settings::read(&path).unwrap().screens;
+
+        assert!(screens.values().all(|screen| screen.stands.is_none()));
+
+        let (_, trial) = keep_under(&Lock::on(&path).unwrap(), &arrange).unwrap();
+
+        trial.unwrap().keep().unwrap();
+
+        let (_, trial) = keep_under(&Lock::on(&path).unwrap(), &arrange).unwrap();
+
+        assert!(trial.is_none());
 
         let _ = fs::remove_dir_all(&folder);
     }

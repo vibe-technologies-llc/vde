@@ -976,8 +976,15 @@ each time it connects, ever less often. A mode stands where it was wished until 
 answer. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it does not forbid it. Ears are told as the leading bud and the other one, and the
 bud that comes first among the batteries is taken for the one that leads.
 
-**Screens are arranged by dragging them.** One that is let go of lies against the nearest edge of another, so there is never a
-gap a pointer cannot cross or a part shown twice, and from then on all of them are written down by where they stand.
+**Screens are arranged in a draft.** What is dragged, or moved with the arrows, in the picture of the settings changes that draft alone, one screen after
+another, until Apply writes all places in one change. Then the same question is asked as after a new resolution, and what nobody says yes to goes back
+(`Screen::may_not_be_seen_as`, `Trial`). The draft is dropped where a screen comes, goes or gets another size, and as the page is left. A screen in the hand
+is where the hand is and is drawn to edges and lines that are near (`arranging.rs`); where it will land is marked.
+
+**Screens always hang together.** `mended` of `vde-core` takes the places that were wished and gives the nearest ones without an overlap and without a gap a pointer cannot
+cross: one that grew pushes the others on to the side they were, and those apart are moved up, all that touch as one. A corner alone is no way across. The
+picture in the settings and the compositor (`stood`) ask the same function, so what is shown is what comes. What is written stays as it was wished, so a screen that was unplugged or turned
+off between two others stands between them again once it is back.
 
 **A screen can show the same as another**, for talks or a television, and is then no part of the desktop: the shell does not know it,
 so no window, bar or `wl_output` is on it. Each `Monitor` has a `Stage` that says whose desktop it shows, at which scale and where on

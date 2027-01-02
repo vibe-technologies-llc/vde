@@ -1,4 +1,4 @@
-use vde_core::{Point, Rect, Size, Turn};
+use vde_core::{Point, Rect, Scale, Size, Turn};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, event_created_child,
     protocol::{
@@ -40,18 +40,15 @@ pub struct ScreenHere {
 impl ScreenHere {
     pub fn area(&self) -> Rect {
         let mode = self.current.unwrap_or_default();
-        let (across, down) = match self.turned {
-            Turn::Upright | Turn::Half => (mode.width, mode.height),
-            Turn::Quarter | Turn::ThreeQuarters => (mode.height, mode.width),
-        };
-        let covered = |length: i32| (f64::from(length) / self.scale.max(0.1)).round() as i32;
+        let picture = self.turned.size(Size {
+            width: mode.width,
+            height: mode.height,
+        });
+        let scale = Scale::nearest(self.scale).unwrap_or(Scale::ONE);
 
         Rect {
             origin: self.at,
-            size: Size {
-                width: covered(across),
-                height: covered(down),
-            },
+            size: scale.covered(picture),
         }
     }
 }
@@ -213,5 +210,36 @@ impl Dispatch<ZwlrOutputModeV1, ()> for Told {
             zwlr_output_mode_v1::Event::Refresh { refresh } => mode.millihertz = refresh,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_core::{Rect, Turn};
+
+    use super::{ModeHere, ScreenHere};
+
+    #[test]
+    fn a_screen_covers_as_much_as_the_desktop_gives_it() {
+        let covers = |scale, turned| {
+            let mode = ModeHere {
+                width: 3840,
+                height: 2160,
+                millihertz: 60_000,
+            };
+
+            ScreenHere {
+                current: Some(mode),
+                scale,
+                turned,
+                ..ScreenHere::default()
+            }
+            .area()
+        };
+
+        assert_eq!(covers(1.0, Turn::Upright), Rect::new(0, 0, 3840, 2160));
+        assert_eq!(covers(1.75, Turn::Upright), Rect::new(0, 0, 2195, 1235));
+        assert_eq!(covers(1.75, Turn::Quarter), Rect::new(0, 0, 1235, 2195));
+        assert_eq!(covers(0.0, Turn::Upright), Rect::new(0, 0, 3840, 2160));
     }
 }
