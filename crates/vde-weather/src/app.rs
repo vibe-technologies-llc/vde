@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     sync::{Arc, mpsc::Sender},
     thread,
@@ -14,7 +14,8 @@ use vde_fetching::{Proxies, Stop, Trust};
 use vde_programs::{Mimes, Openers, own_icons};
 use vde_sky::{
     Coords, DayForecast, Forecast, ForecastCache, HourPoint, Place, PrecipitationUnit,
-    RefreshPolicy, SearchDebounce, SkyClient, TemperatureUnit, Units, WindUnit, resolve_timezone,
+    RefreshPolicy, SearchDebounce, SkyClient, TemperatureUnit, Units, Warning, WindUnit,
+    merge_warnings, resolve_timezone, sanitize_https_url, warning_source_for_country,
 };
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input, Keys, Leaf, OwnAsked,
@@ -41,6 +42,7 @@ const FOLDS_BELOW: f32 = 720.0;
 const MIN_QUERY: usize = vde_sky::MIN_SEARCH_CHARS;
 
 pub type Writer = Arc<dyn Fn(Vec<WeatherPlace>) -> bool + Send + Sync>;
+pub type Opener = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 pub type Spot = (i16, i16);
 
 #[derive(Clone, Debug)]
@@ -50,6 +52,7 @@ pub enum Message {
     OwnIcons(Option<Picture>, Option<Picture>),
     Read(Coords, Option<Box<Forecast>>),
     Answered(Coords, Result<Box<Forecast>, Failure>),
+    Located(Coords, Option<String>),
     Typed(String),
     Entered,
     Previews(usize),
@@ -70,6 +73,8 @@ pub enum Message {
     Marks(usize),
     TriesAgain,
     Visits,
+    VisitsUrl(String),
+    TogglesWarning(String),
     NoBrowser,
     Kept(usize, bool),
     Seeks,
@@ -119,8 +124,12 @@ pub struct Weather {
     pub here: TimeZone,
     pub frozen: Option<Timestamp>,
     pub is_unfolded: bool,
+    pub unfolded_warnings: HashSet<String>,
+    announced_warnings: HashSet<String>,
+    located_spots: HashSet<Spot>,
     pub client: Option<Arc<SkyClient>>,
     pub writer: Writer,
+    pub opener: Opener,
     icons: (Option<Picture>, Option<Picture>),
     waiting: VecDeque<Job>,
     in_flight: Option<Job>,
@@ -156,6 +165,7 @@ fn place_from_found(found: &Place) -> WeatherPlace {
     WeatherPlace {
         name: found.name.clone(),
         region: found.subtitle().unwrap_or_default(),
+        country_code: found.country_code.clone().unwrap_or_default(),
         latitude: Tenths::of(coords.latitude),
         longitude: Tenths::of(coords.longitude),
     }
@@ -172,15 +182,28 @@ fn coords_of(place: &WeatherPlace) -> Option<Coords> {
 }
 
 impl Job {
-    fn coords(self) -> Coords {
+    fn coords(&self) -> Coords {
         match self {
-            Self::Read(coords) | Self::Fetch(coords) => coords,
+            Self::Read(coords) | Self::Fetch { coords, .. } | Self::Locate { coords, .. } => {
+                *coords
+            }
         }
     }
 
-    fn is_for(self, spot: Spot) -> bool {
+    fn is_for(&self, spot: Spot) -> bool {
         spot_at(self.coords()) == spot
     }
+}
+
+fn ui_language() -> String {
+    let language = vde_words::locale_for("LC_MESSAGES");
+
+    language
+        .split(['_', '.', '-', '@'])
+        .next()
+        .filter(|language| language.len() == 2)
+        .unwrap_or("en")
+        .to_owned()
 }
 
 fn units_of(settings: &Settings) -> Units {
@@ -237,11 +260,28 @@ impl Default for Weather {
             here: TimeZone::system(),
             frozen: None,
             is_unfolded: false,
+            unfolded_warnings: HashSet::new(),
+            announced_warnings: HashSet::new(),
+            located_spots: HashSet::new(),
             client: None,
             writer: Arc::new(|places| {
                 Settings::change(|settings| settings.weather.places = places)
                     .inspect_err(|error| eprintln!("vde-weather: {error}"))
                     .is_ok()
+            }),
+            opener: Arc::new(|url| {
+                let openers = Openers::load();
+                let mimes = Mimes::load();
+
+                openers
+                    .of("x-scheme-handler/https", &mimes)
+                    .first()
+                    .copied()
+                    .is_some_and(|browser| {
+                        vde_programs::visit(browser, url, &vde_toolkit::said_to_a_new_program())
+                            .inspect_err(|error| eprintln!("vde-weather: {error}"))
+                            .is_ok()
+                    })
             }),
             icons: (None, None),
             waiting: VecDeque::new(),
@@ -320,6 +360,17 @@ impl Weather {
         self.zone_of(forecast).to_offset(now) != self.here.to_offset(now)
     }
 
+    pub fn active_warnings_of<'a>(&'a self, forecast: &'a Forecast) -> Vec<&'a Warning> {
+        forecast.active_warnings(self.now())
+    }
+
+    pub fn is_old(&self, known: &Known) -> bool {
+        known.forecast.as_ref().is_some_and(|forecast| {
+            self.now().as_second() - forecast.fetched_at.as_second()
+                >= 2 * vde_sky::REFRESH_INTERVAL.as_secs().cast_signed()
+        })
+    }
+
     pub fn is_searching(&self) -> bool {
         self.search.text.trim().chars().count() >= MIN_QUERY
     }
@@ -361,8 +412,43 @@ impl Weather {
     }
 
     fn is_queued(&self, spot: Spot) -> bool {
-        self.in_flight.is_some_and(|job| job.is_for(spot))
+        self.in_flight.as_ref().is_some_and(|job| job.is_for(spot))
             || self.waiting.iter().any(|job| job.is_for(spot))
+    }
+
+    fn fetch_job_for(&self, coords: Coords, spot: Spot) -> Job {
+        let country_code = self
+            .places
+            .iter()
+            .find(|place| spot_of(place) == spot && !place.country_code.is_empty())
+            .map(|place| place.country_code.clone())
+            .or_else(|| {
+                self.preview_place()
+                    .filter(|place| spot_of(place) == spot && !place.country_code.is_empty())
+                    .map(|place| place.country_code)
+            });
+
+        Job::Fetch {
+            coords,
+            country_code,
+            language: ui_language(),
+        }
+    }
+
+    fn maybe_queue_locate(&mut self, coords: Coords, spot: Spot) {
+        if !self.located_spots.contains(&spot)
+            && let Some(place) = self
+                .places
+                .iter()
+                .find(|place| spot_of(place) == spot && place.country_code.is_empty())
+        {
+            self.located_spots.insert(spot);
+            self.waiting.push_back(Job::Locate {
+                name: place.name.clone(),
+                coords,
+                language: ui_language(),
+            });
+        }
     }
 
     fn in_the_order_of_asking(&self) -> Vec<WeatherPlace> {
@@ -396,7 +482,9 @@ impl Weather {
             if !known.is_read {
                 self.waiting.push_back(Job::Read(coords));
             } else if known.policy.should_fetch(now, false) {
-                self.waiting.push_back(Job::Fetch(coords));
+                let job = self.fetch_job_for(coords, spot);
+
+                self.waiting.push_back(job);
             }
         }
 
@@ -413,7 +501,7 @@ impl Weather {
         };
 
         if let Some(job) = self.waiting.pop_front()
-            && jobs.send(job).is_ok()
+            && jobs.send(job.clone()).is_ok()
         {
             self.in_flight = Some(job);
         }
@@ -439,6 +527,7 @@ impl Weather {
         self.stepped = None;
         self.pointed = None;
         self.is_unfolded = false;
+        self.unfolded_warnings.clear();
 
         if let Some(spot) = self.opened_place().map(spot_of) {
             self.puts_first(spot);
@@ -512,13 +601,7 @@ impl Weather {
             return false;
         };
 
-        let language = vde_words::locale_for("LC_MESSAGES");
-        let language = language
-            .split(['_', '.', '-', '@'])
-            .next()
-            .filter(|language| language.len() == 2)
-            .unwrap_or("en")
-            .to_owned();
+        let language = ui_language();
 
         self.search.stop = Some(asking::search(
             Arc::clone(client),
@@ -685,7 +768,9 @@ impl Weather {
             .is_none_or(|known| known.policy.should_fetch(now, true));
 
         if may && !self.is_queued(spot) {
-            self.waiting.push_front(Job::Fetch(coords));
+            let job = self.fetch_job_for(coords, spot);
+
+            self.waiting.push_front(job);
             self.asks_next();
         }
     }
@@ -702,74 +787,173 @@ impl Weather {
             });
 
             if may && !self.is_queued(spot) {
-                self.waiting.push_back(Job::Fetch(coords));
+                let job = self.fetch_job_for(coords, spot);
+
+                self.waiting.push_back(job);
             }
         }
 
         self.asks_next();
     }
 
-    fn visits(&self) {
+    fn visits(&self, url: &str) {
+        let Some(url) = sanitize_https_url(url) else {
+            return;
+        };
+        let opener = Arc::clone(&self.opener);
         let post = self.post.clone();
 
         thread::spawn(move || {
-            let openers = Openers::load();
-            let mimes = Mimes::load();
-
-            let opened = openers
-                .of("x-scheme-handler/https", &mimes)
-                .first()
-                .copied()
-                .is_some_and(|browser| {
-                    vde_programs::visit(browser, OPEN_METEO, &vde_toolkit::said_to_a_new_program())
-                        .inspect_err(|error| eprintln!("vde-weather: {error}"))
-                        .is_ok()
-                });
-
-            if !opened && let Some(post) = post {
+            if !opener(&url)
+                && let Some(post) = post
+            {
                 post.send(Message::NoBrowser);
             }
         });
     }
 
-    fn hears_an_answer(&mut self, coords: Coords, answer: Result<Box<Forecast>, Failure>) {
+    fn hears_an_answer(
+        &mut self,
+        coords: Coords,
+        answer: Result<Box<Forecast>, Failure>,
+        desk: &mut Desk<Message>,
+    ) {
         let now = self.now();
-        let known = self.known.entry(spot_at(coords)).or_default();
+        let spot = spot_at(coords);
+        let place_name = self
+            .places
+            .iter()
+            .find(|place| spot_of(place) == spot)
+            .map(|place| place.name.clone());
 
-        match answer {
-            Ok(forecast) => {
-                known.forecast = Some(Rc::from(forecast));
-                known.failure = None;
-                known.policy.record_success(now);
-            }
+        let mut announcements = Vec::new();
+        let mut should_locate = false;
 
-            Err(failure) => {
-                known.failure = Some(failure);
-                known.policy.record_failure(now, failure.retry_after());
+        {
+            let known = self.known.entry(spot).or_default();
+
+            match answer {
+                Ok(mut forecast) => {
+                    if (forecast.warnings_incomplete || forecast.warnings_fetched_at.is_none())
+                        && let Some(previous) = &known.forecast
+                    {
+                        let merged = merge_warnings(forecast.warnings, &previous.warnings, now);
+
+                        forecast.warnings = merged;
+
+                        if forecast.warnings_fetched_at.is_none() && !forecast.warnings.is_empty() {
+                            forecast.warnings_fetched_at = previous.warnings_fetched_at;
+                        }
+                    }
+
+                    let forecast: Rc<Forecast> = Rc::from(forecast);
+
+                    if let Some(place_name) = place_name {
+                        let telling = Telling {
+                            zone: resolve_timezone(&forecast.timezone, forecast.utc_offset_seconds)
+                                .unwrap_or_else(|_| self.here.clone()),
+                            ..self.telling.clone()
+                        };
+
+                        for warning in forecast.active_warnings(now) {
+                            if warning.severity.is_high()
+                                && self.announced_warnings.insert(warning.id.clone())
+                            {
+                                announcements.push(words::warning_announced(
+                                    warning.event.clone(),
+                                    place_name.clone(),
+                                    warning.severity.name(),
+                                    telling.since(warning.expires, now),
+                                ));
+                            }
+                        }
+                    }
+
+                    known.forecast = Some(forecast);
+                    known.failure = None;
+                    known.policy.record_success(now);
+                    should_locate = known.policy.is_network_online();
+                }
+
+                Err(failure) => {
+                    known.failure = Some(failure);
+                    known.policy.record_failure(now, failure.retry_after());
+                }
             }
         }
 
+        for announcement in announcements {
+            desk.announce(announcement);
+        }
+
         self.in_flight = None;
+
+        if should_locate {
+            self.maybe_queue_locate(coords, spot);
+        }
+
+        self.asks_next();
+    }
+
+    fn hears_a_country(&mut self, coords: Coords, country_code: Option<String>) {
+        self.in_flight = None;
+
+        let spot = spot_at(coords);
+        let mut updated = false;
+
+        if let Some(code) = country_code
+            .map(|text| text.trim().to_ascii_uppercase())
+            .filter(|text| !text.is_empty())
+        {
+            for place in &mut self.places {
+                if spot_of(place) == spot && place.country_code.is_empty() {
+                    place.country_code = code.clone();
+                    updated = true;
+                }
+            }
+
+            if updated {
+                self.keeps();
+            }
+
+            if warning_source_for_country(&code).is_some() && !self.is_queued(spot) {
+                let job = self.fetch_job_for(coords, spot);
+
+                self.waiting.push_front(job);
+            }
+        }
+
         self.asks_next();
     }
 
     fn hears_what_was_kept(&mut self, coords: Coords, kept: Option<Box<Forecast>>) {
-        let known = self.known.entry(spot_at(coords)).or_default();
+        let spot = spot_at(coords);
+        let (should_fetch, is_online) = {
+            let known = self.known.entry(spot).or_default();
 
-        known.is_read = true;
+            known.is_read = true;
 
-        if let Some(forecast) = kept {
-            known.policy.record_success(forecast.fetched_at);
-            known.forecast = Some(Rc::from(forecast));
-        }
+            if let Some(forecast) = kept {
+                known.policy.record_success(forecast.fetched_at);
+                known.forecast = Some(Rc::from(forecast));
+            }
+
+            (
+                known
+                    .policy
+                    .should_fetch(self.frozen.unwrap_or_else(Timestamp::now), false),
+                known.policy.is_network_online(),
+            )
+        };
 
         self.in_flight = None;
 
-        if known
-            .policy
-            .should_fetch(self.frozen.unwrap_or_else(Timestamp::now), false)
-        {
-            self.waiting.push_front(Job::Fetch(coords));
+        if should_fetch {
+            let job = self.fetch_job_for(coords, spot);
+
+            self.waiting.push_front(job);
+        } else if is_online {
+            self.maybe_queue_locate(coords, spot);
         }
 
         self.asks_next();
@@ -786,7 +970,8 @@ impl Weather {
             Message::Begins => self.starts(desk),
             Message::OwnIcons(small, large) => self.icons = (small, large),
             Message::Read(coords, kept) => self.hears_what_was_kept(coords, kept),
-            Message::Answered(coords, answer) => self.hears_an_answer(coords, answer),
+            Message::Answered(coords, answer) => self.hears_an_answer(coords, answer, desk),
+            Message::Located(coords, code) => self.hears_a_country(coords, code),
             Message::Typed(text) => self.types(text),
 
             Message::Entered => {
@@ -887,7 +1072,15 @@ impl Weather {
             Message::Steps(steer) => self.steps(steer),
             Message::Marks(at) => self.stepped = (at < self.hours_shown()).then_some(at),
             Message::TriesAgain => self.tries_again(),
-            Message::Visits => self.visits(),
+            Message::Visits => self.visits(OPEN_METEO),
+            Message::VisitsUrl(url) => self.visits(&url),
+
+            Message::TogglesWarning(id) => {
+                if !self.unfolded_warnings.remove(&id) {
+                    self.unfolded_warnings.insert(id);
+                }
+            }
+
             Message::NoBrowser => desk.say(words::no_browser()),
 
             Message::Kept(writes, is_kept) => {
@@ -1149,8 +1342,20 @@ impl App for Weather {
             .filter_map(|place| self.known_of(place)?.policy.next_allowed())
             .map(|at| (at.as_second() - now.as_second()).max(1))
             .min();
+        let next_expiry = self
+            .places
+            .iter()
+            .filter_map(|place| self.known_of(place)?.forecast.as_ref())
+            .flat_map(|forecast| forecast.warnings.iter())
+            .filter(|warning| warning.expires > now)
+            .map(|warning| (warning.expires.as_second() - now.as_second()).max(1))
+            .min();
 
-        let seconds = next_ask.map_or(next_quarter, |ask| ask.min(next_quarter));
+        let seconds = [Some(next_quarter), next_ask, next_expiry]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(next_quarter);
 
         let refresh = clock + Duration::from_secs(seconds.max(1).cast_unsigned());
 

@@ -37,6 +37,7 @@ pub const MAX_INSTRUCTION_LEN: usize = 4_096;
 pub const MAX_SENDER_LEN: usize = 160;
 pub const MAX_ID_LEN: usize = 256;
 pub const MAX_URL_LEN: usize = 512;
+pub const POLYGON_BORDER_MARGIN_DEG: f64 = 0.06;
 
 const EARTH_RADIUS_KM: f64 = 6_371.008_8;
 
@@ -257,6 +258,12 @@ impl WarningTarget {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WarningFetch {
+    pub warnings: Vec<Warning>,
+    pub complete: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtomWarningRef {
     pub identifier: String,
@@ -286,6 +293,10 @@ pub fn warning_source_for_country(country_code: &str) -> Option<WarningSource> {
     } else {
         None
     }
+}
+
+pub fn meteoalarm_countries() -> &'static [(&'static str, &'static str)] {
+    METEOALARM_COUNTRIES
 }
 
 pub fn meteoalarm_slug_for_country(country_code: &str) -> Option<&'static str> {
@@ -390,6 +401,64 @@ pub fn point_in_polygon(point: Coords, ring: &[(f64, f64)]) -> bool {
     }
 
     inside
+}
+
+pub fn point_in_or_near_polygon(point: Coords, ring: &[(f64, f64)], margin_deg: f64) -> bool {
+    if point_in_polygon(point, ring) {
+        return true;
+    }
+
+    if ring.len() < 3
+        || ring.len() > MAX_POLYGON_POINTS
+        || !margin_deg.is_finite()
+        || margin_deg <= 0.0
+    {
+        return false;
+    }
+
+    let mut shifted = Vec::with_capacity(ring.len());
+
+    for &(lat, lon) in ring {
+        if !lat.is_finite()
+            || !lon.is_finite()
+            || !(-90.0..=90.0).contains(&lat)
+            || !(-180.0..=180.0).contains(&lon)
+        {
+            return false;
+        }
+
+        shifted.push((lat, wrap_longitude_delta(lon - point.longitude)));
+    }
+
+    let py = point.latitude;
+    let margin_sq = margin_deg * margin_deg;
+    let count = shifted.len();
+
+    for idx in 0..count {
+        let (y1, x1) = shifted[idx];
+        let (y2, x2) = shifted[(idx + 1) % count];
+
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+
+        let len_sq = dx * dx + dy * dy;
+
+        let dist_sq = if len_sq == 0.0 {
+            x1 * x1 + (py - y1) * (py - y1)
+        } else {
+            let t = (((-x1) * dx + (py - y1) * dy) / len_sq).clamp(0.0, 1.0);
+            let proj_x = x1 + t * dx;
+            let proj_y = y1 + t * dy;
+
+            proj_x * proj_x + (py - proj_y) * (py - proj_y)
+        };
+
+        if dist_sq <= margin_sq {
+            return true;
+        }
+    }
+
+    false
 }
 
 pub fn point_in_circle(point: Coords, center: Coords, radius_km: f64) -> bool {
@@ -1054,7 +1123,7 @@ pub fn parse_meteoalarm_atom(bytes: &[u8], now: Timestamp) -> Result<Vec<AtomWar
         }
     }
 
-    if !saw_feed {
+    if !saw_feed || depth != 0 {
         return Err(Error::NotUnderstood {
             what: Malformed::Xml,
         });
@@ -1068,6 +1137,14 @@ pub fn select_atom_cap_urls(
     target: &WarningTarget,
     max_fetches: usize,
 ) -> Vec<String> {
+    select_atom_cap_urls_with_status(entries, target, max_fetches).0
+}
+
+pub(crate) fn select_atom_cap_urls_with_status(
+    entries: &[AtomWarningRef],
+    target: &WarningTarget,
+    max_fetches: usize,
+) -> (Vec<String>, bool) {
     let region_codes: Vec<String> = if !target.region_codes.is_empty() {
         target.region_codes.clone()
     } else if let Some(code) = target.country_code.as_deref() {
@@ -1080,10 +1157,9 @@ pub fn select_atom_cap_urls(
 
     for entry in entries {
         let matches = if !entry.polygons.is_empty() {
-            entry
-                .polygons
-                .iter()
-                .any(|ring| point_in_polygon(target.coords, ring))
+            entry.polygons.iter().any(|ring| {
+                point_in_or_near_polygon(target.coords, ring, POLYGON_BORDER_MARGIN_DEG)
+            })
         } else if !entry.geocodes.is_empty() {
             !region_codes.is_empty()
                 && entry.geocodes.iter().any(|(_, value)| {
@@ -1104,18 +1180,22 @@ pub fn select_atom_cap_urls(
 
     let mut seen = HashSet::new();
     let mut urls = Vec::new();
+    let mut truncated = false;
 
     for (_, url) in matching {
+        if !seen.insert(url) {
+            continue;
+        }
+
         if urls.len() >= max_fetches {
+            truncated = true;
             break;
         }
 
-        if seen.insert(url) {
-            urls.push(url.to_owned());
-        }
+        urls.push(url.to_owned());
     }
 
-    urls
+    (urls, truncated)
 }
 
 fn local_xml_name(raw: &[u8]) -> &str {
@@ -1401,7 +1481,7 @@ fn cap_area_matches(area: Node<'_, '_>, target: &WarningTarget) -> Result<bool, 
 
                 if let Some(text) = child.text()
                     && let Some(ring) = parse_cap_polygon(text)
-                    && point_in_polygon(target.coords, &ring)
+                    && point_in_or_near_polygon(target.coords, &ring, POLYGON_BORDER_MARGIN_DEG)
                 {
                     return Ok(true);
                 }
@@ -1531,7 +1611,7 @@ fn geojson_polygon_contains(rings: &[Value], point: Coords) -> bool {
         return false;
     };
 
-    if !point_in_polygon(point, &exterior) {
+    if !point_in_or_near_polygon(point, &exterior, POLYGON_BORDER_MARGIN_DEG) {
         return false;
     }
 
@@ -1652,6 +1732,43 @@ pub(crate) fn reconcile_warnings(
     }
 
     let mut out: Vec<Warning> = by_signature.into_values().collect();
+
+    out.sort_by(compare_warnings);
+    out.truncate(MAX_WARNINGS);
+
+    let mut bounded = Vec::with_capacity(out.len());
+    let mut total_bytes = 0usize;
+
+    for warning in out {
+        let size = warning_byte_size(&warning);
+
+        if total_bytes.saturating_add(size) > MAX_WARNINGS_TOTAL_BYTES {
+            break;
+        }
+
+        total_bytes += size;
+        bounded.push(warning);
+    }
+
+    bounded
+}
+
+pub fn merge_warnings(newer: Vec<Warning>, earlier: &[Warning], now: Timestamp) -> Vec<Warning> {
+    let mut by_id: HashMap<String, Warning> = HashMap::new();
+
+    for warning in earlier {
+        if warning.is_active_at(now) {
+            by_id.insert(warning.id.clone(), warning.clone());
+        }
+    }
+
+    for warning in newer {
+        if warning.is_active_at(now) {
+            by_id.insert(warning.id.clone(), warning);
+        }
+    }
+
+    let mut out: Vec<Warning> = by_id.into_values().collect();
 
     out.sort_by(compare_warnings);
     out.truncate(MAX_WARNINGS);

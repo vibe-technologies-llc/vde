@@ -238,6 +238,7 @@ pub fn parse_forecast(bytes: &[u8], fetched_at: Timestamp) -> Result<Forecast, E
         air: None,
         warnings: Vec::new(),
         warnings_fetched_at: None,
+        warnings_incomplete: false,
     };
 
     validate_forecast(&forecast).map_err(|what| Error::NotUnderstood { what })?;

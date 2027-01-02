@@ -1,16 +1,19 @@
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use vde_fetching::{Address, Answer, Proxies, Request, Requests, Stop, Trust};
 
 use crate::{
-    Coords, Error, Forecast, ForecastCache, MAX_CAP_FETCHES, MAX_WARNINGS_RESPONSE_BYTES,
-    Malformed, Place, Warning, WarningSource, WarningTarget, emma_regions_for,
-    meteoalarm_slug_for_country,
+    AtomWarningRef, Coords, Error, Forecast, ForecastCache, MAX_CAP_FETCHES,
+    MAX_WARNINGS_RESPONSE_BYTES, Malformed, Place, REFRESH_INTERVAL, WarningFetch, WarningSource,
+    WarningTarget, emma_regions_for, merge_warnings, meteoalarm_slug_for_country,
     parse::{parse_air_quality, parse_forecast, parse_geocoding, parse_service_error},
-    parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson, select_atom_cap_urls,
-    warning_source_for_country,
-    warnings::{parse_cap_xml_records, reconcile_warnings},
+    parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson, warning_source_for_country,
+    warnings::{parse_cap_xml_records, reconcile_warnings, select_atom_cap_urls_with_status},
 };
 
 pub const USER_AGENT: &str = concat!("vde-sky/", env!("CARGO_PKG_VERSION"));
@@ -51,6 +54,11 @@ impl Default for Endpoints {
     }
 }
 
+struct CachedCountryFeed {
+    fetched_at: Timestamp,
+    entries: Vec<AtomWarningRef>,
+}
+
 pub struct SkyClient {
     requests: Requests,
     endpoints: Endpoints,
@@ -58,6 +66,7 @@ pub struct SkyClient {
     max_bytes: usize,
     max_warnings_bytes: usize,
     cache: Option<ForecastCache>,
+    country_feeds: Mutex<HashMap<String, CachedCountryFeed>>,
 }
 
 impl SkyClient {
@@ -69,6 +78,7 @@ impl SkyClient {
             max_bytes: MAX_RESPONSE_BYTES,
             max_warnings_bytes: MAX_WARNINGS_RESPONSE_BYTES,
             cache,
+            country_feeds: Mutex::new(HashMap::new()),
         }
     }
 
@@ -171,11 +181,37 @@ impl SkyClient {
             && warning_source_for_country(code).is_some()
         {
             let target = WarningTarget::new(rounded, Some(code.to_owned()), language);
+            let now = Timestamp::now();
 
             match self.fetch_warnings(&target, stop) {
-                Ok(warnings) => {
-                    forecast.warnings = warnings;
-                    forecast.warnings_fetched_at = Some(Timestamp::now());
+                Ok(fetch) if fetch.complete => {
+                    forecast.warnings = fetch.warnings;
+                    forecast.warnings_fetched_at = Some(now);
+                    forecast.warnings_incomplete = false;
+                }
+
+                Ok(fetch) => {
+                    let previous = self
+                        .cache
+                        .as_ref()
+                        .and_then(|cache| cache.load(rounded).ok().flatten());
+                    let merged = match &previous {
+                        Some(prev) => merge_warnings(fetch.warnings, &prev.warnings, now),
+                        None => fetch.warnings,
+                    };
+
+                    forecast.warnings = merged;
+                    forecast.warnings_fetched_at = if !forecast.warnings.is_empty() {
+                        Some(
+                            previous
+                                .as_ref()
+                                .and_then(|prev| prev.warnings_fetched_at)
+                                .unwrap_or(now),
+                        )
+                    } else {
+                        previous.and_then(|prev| prev.warnings_fetched_at)
+                    };
+                    forecast.warnings_incomplete = true;
                 }
 
                 Err(Error::Stopped) => return Err(Error::Stopped),
@@ -184,15 +220,15 @@ impl SkyClient {
                     if let Some(cache) = &self.cache
                         && let Ok(Some(previous)) = cache.load(rounded)
                     {
-                        let now = Timestamp::now();
-                        let kept: Vec<Warning> =
-                            previous.active_warnings(now).into_iter().cloned().collect();
+                        let kept = merge_warnings(Vec::new(), &previous.warnings, now);
 
                         if !kept.is_empty() {
                             forecast.warnings = kept;
                             forecast.warnings_fetched_at = previous.warnings_fetched_at;
                         }
                     }
+
+                    forecast.warnings_incomplete = true;
                 }
             }
         }
@@ -208,12 +244,18 @@ impl SkyClient {
         &self,
         target: &WarningTarget,
         stop: &Stop,
-    ) -> Result<Vec<Warning>, Error> {
+    ) -> Result<WarningFetch, Error> {
         let Some(code) = target.country_code.as_deref() else {
-            return Ok(Vec::new());
+            return Ok(WarningFetch {
+                warnings: Vec::new(),
+                complete: true,
+            });
         };
         let Some(source) = warning_source_for_country(code) else {
-            return Ok(Vec::new());
+            return Ok(WarningFetch {
+                warnings: Vec::new(),
+                complete: true,
+            });
         };
 
         let rounded = target.coords.rounded();
@@ -226,8 +268,12 @@ impl SkyClient {
                     self.endpoints.nws_alerts, rounded.latitude, rounded.longitude
                 );
                 let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
+                let warnings = parse_nws_geojson(&answer.body, target, now)?;
 
-                parse_nws_geojson(&answer.body, target, now)
+                Ok(WarningFetch {
+                    warnings,
+                    complete: true,
+                })
             }
 
             WarningSource::Eccc => {
@@ -240,17 +286,23 @@ impl SkyClient {
                     rounded.latitude,
                 );
                 let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
+                let warnings = parse_eccc_geojson(&answer.body, target, now)?;
 
-                parse_eccc_geojson(&answer.body, target, now)
+                Ok(WarningFetch {
+                    warnings,
+                    complete: true,
+                })
             }
 
             WarningSource::MeteoAlarm => {
                 let Some(slug) = meteoalarm_slug_for_country(code) else {
-                    return Ok(Vec::new());
+                    return Ok(WarningFetch {
+                        warnings: Vec::new(),
+                        complete: true,
+                    });
                 };
                 let url = format!("{}{slug}", self.endpoints.meteoalarm_atom);
-                let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
-                let refs = parse_meteoalarm_atom(&answer.body, now)?;
+                let refs = self.fetch_country_atom_feed(&url, now, stop)?;
 
                 let effective_target = if target.region_codes.is_empty() {
                     let codes = emma_regions_for(code, rounded);
@@ -260,7 +312,15 @@ impl SkyClient {
                     target.clone()
                 };
 
-                let cap_urls = select_atom_cap_urls(&refs, &effective_target, MAX_CAP_FETCHES);
+                let code_only_unknown_place = effective_target.region_codes.is_empty()
+                    && !refs.is_empty()
+                    && refs
+                        .iter()
+                        .all(|entry| entry.polygons.is_empty() && !entry.geocodes.is_empty());
+
+                let (cap_urls, truncated) =
+                    select_atom_cap_urls_with_status(&refs, &effective_target, MAX_CAP_FETCHES);
+                let mut complete = !code_only_unknown_place && !truncated;
                 let mut seen_urls = HashSet::new();
                 let mut records = Vec::new();
 
@@ -270,24 +330,54 @@ impl SkyClient {
                     }
 
                     match self.get_checked_with_limit(&cap_url, self.max_warnings_bytes, stop) {
-                        Ok(cap_answer) => {
-                            if let Ok(parsed) = parse_cap_xml_records(
-                                &cap_answer.body,
-                                WarningSource::MeteoAlarm,
-                                &effective_target,
-                            ) {
-                                records.extend(parsed);
-                            }
-                        }
+                        Ok(cap_answer) => match parse_cap_xml_records(
+                            &cap_answer.body,
+                            WarningSource::MeteoAlarm,
+                            &effective_target,
+                        ) {
+                            Ok(parsed) => records.extend(parsed),
+                            Err(_) => complete = false,
+                        },
 
                         Err(Error::Stopped) => return Err(Error::Stopped),
-                        Err(_) => {}
+                        Err(Error::ServiceTrouble { status: 404 | 410 }) => {}
+                        Err(_) => complete = false,
                     }
                 }
 
-                Ok(reconcile_warnings(records, now, &effective_target.language))
+                Ok(WarningFetch {
+                    warnings: reconcile_warnings(records, now, &effective_target.language),
+                    complete,
+                })
             }
         }
+    }
+
+    fn fetch_country_atom_feed(
+        &self,
+        url: &str,
+        now: Timestamp,
+        stop: &Stop,
+    ) -> Result<Vec<AtomWarningRef>, Error> {
+        let ttl = REFRESH_INTERVAL.as_secs() as i64;
+
+        if let Some(cached) = self.country_feeds.lock().get(url)
+            && now.as_second() - cached.fetched_at.as_second() < ttl
+        {
+            return Ok(cached.entries.clone());
+        }
+
+        let answer = self.get_checked_with_limit(url, self.max_warnings_bytes, stop)?;
+        let entries = parse_meteoalarm_atom(&answer.body, now)?;
+
+        self.country_feeds.lock().insert(
+            url.to_owned(),
+            CachedCountryFeed {
+                fetched_at: now,
+                entries: entries.clone(),
+            },
+        );
+        Ok(entries)
     }
 
     fn is_allowed_cap_url(&self, url: &str) -> bool {

@@ -445,6 +445,7 @@ pub struct Forecast {
     pub warnings: Vec<Warning>,
     #[serde(with = "serde_opt_timestamp")]
     pub warnings_fetched_at: Option<Timestamp>,
+    pub warnings_incomplete: bool,
 }
 
 impl Forecast {

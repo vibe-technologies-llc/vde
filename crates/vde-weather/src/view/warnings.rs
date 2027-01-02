@@ -36,7 +36,7 @@ pub fn view(
                 Tone::Faint,
                 false,
             ))
-        } else if forecast.warnings_fetched_at.is_none() {
+        } else if forecast.warnings_incomplete || forecast.warnings_fetched_at.is_none() {
             Some(wrapping(
                 words::warnings_not_checked(),
                 Size::Small,
@@ -48,7 +48,7 @@ pub fn view(
         };
     }
 
-    let mut cards = Vec::with_capacity(active.len() * 2);
+    let mut cards = Vec::with_capacity(active.len() * 2 + 2);
 
     for (index, warning) in active.iter().enumerate() {
         if index > 0 {
@@ -58,7 +58,15 @@ pub fn view(
         cards.push(card(app, forecast, warning, room));
     }
 
-    if (known.failure.is_some() || app.is_old(known))
+    if forecast.warnings_incomplete {
+        cards.push(Element::gap(4.0));
+        cards.push(wrapping(
+            words::warnings_incomplete(),
+            Size::Small,
+            Tone::Faint,
+            false,
+        ));
+    } else if (known.failure.is_some() || app.is_old(known))
         && let Some(fetched_at) = forecast.warnings_fetched_at
     {
         let since = app.telling_for(forecast).since(fetched_at, app.now());

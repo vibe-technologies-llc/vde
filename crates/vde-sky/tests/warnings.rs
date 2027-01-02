@@ -16,11 +16,12 @@ use serde::Serialize;
 use vde_fetching::{Proxies, Stop, Trust};
 use vde_sky::{
     AirQuality, CACHE_MAGIC, Coords, Current, DayForecast, Endpoints, Error, ForecastCache,
-    HourPoint, MAX_ATOM_ENTRIES, MAX_CACHE_FILE_BYTES, MAX_FEATURES, MAX_WARNINGS_TOTAL_BYTES,
-    Malformed, QuarterHour, SkyClient, USER_AGENT, Warning, WarningCertainty, WarningSeverity,
-    WarningSource, WarningTarget, WarningUrgency, active_warnings, decode_cached, emma_regions_for,
-    encode_cached, meteoalarm_slug_for_country, parse_cap_xml, parse_eccc_geojson, parse_forecast,
-    parse_meteoalarm_atom, parse_nws_geojson, point_in_circle, point_in_polygon,
+    HourPoint, MAX_ATOM_ENTRIES, MAX_CACHE_FILE_BYTES, MAX_CAP_FETCHES, MAX_FEATURES,
+    MAX_WARNINGS_TOTAL_BYTES, Malformed, QuarterHour, SkyClient, USER_AGENT, Warning,
+    WarningCertainty, WarningSeverity, WarningSource, WarningTarget, WarningUrgency,
+    active_warnings, decode_cached, emma_has_country, emma_regions_for, encode_cached,
+    meteoalarm_countries, meteoalarm_slug_for_country, parse_cap_xml, parse_eccc_geojson,
+    parse_forecast, parse_meteoalarm_atom, parse_nws_geojson, point_in_circle, point_in_polygon,
     sanitize_https_url, select_atom_cap_urls, warning_source_for_country,
 };
 
@@ -840,7 +841,13 @@ fn server_checks_exact_requests_user_agent_routing_and_error_cases() {
         "en",
     );
 
-    assert!(client.fetch_warnings(&jp_target, &stop).unwrap().is_empty());
+    assert!(
+        client
+            .fetch_warnings(&jp_target, &stop)
+            .unwrap()
+            .warnings
+            .is_empty()
+    );
 
     let none_target = WarningTarget::new(Coords::new(35.7, 139.7).unwrap(), None, "en");
 
@@ -848,6 +855,7 @@ fn server_checks_exact_requests_user_agent_routing_and_error_cases() {
         client
             .fetch_warnings(&none_target, &stop)
             .unwrap()
+            .warnings
             .is_empty()
     );
 
@@ -973,12 +981,13 @@ fn meteoalarm_atom_fetches_cap_and_handles_slow_429_500_half_answer_and_too_larg
 
     let no_target =
         WarningTarget::new(Coords::new(60.4, 5.3).unwrap(), Some("NO".to_owned()), "en");
-    let warnings = client.fetch_warnings(&no_target, &stop).unwrap();
+    let fetched = client.fetch_warnings(&no_target, &stop).unwrap();
 
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].event, "Gale Warning");
-    assert_eq!(warnings[0].severity, WarningSeverity::Severe);
-    assert_eq!(warnings[0].sender, "MET Norway");
+    assert!(fetched.complete);
+    assert_eq!(fetched.warnings.len(), 1);
+    assert_eq!(fetched.warnings[0].event, "Gale Warning");
+    assert_eq!(fetched.warnings[0].severity, WarningSeverity::Severe);
+    assert_eq!(fetched.warnings[0].sender, "MET Norway");
 
     let de_target = WarningTarget::new(
         Coords::new(52.5, 13.4).unwrap(),
@@ -1438,9 +1447,9 @@ fn meteoalarm_prefilters_by_geocode_sorts_by_severity_and_rejects_foreign_cap_or
         "de",
     );
 
-    let warnings = client.fetch_warnings(&target, &stop).unwrap();
+    let fetched = client.fetch_warnings(&target, &stop).unwrap();
 
-    assert_eq!(warnings.len(), 2);
+    assert_eq!(fetched.warnings.len(), 2);
 
     let paths: Vec<String> = server.requests().into_iter().map(|req| req.path).collect();
 
@@ -1625,4 +1634,371 @@ fn sixty_four_full_length_warnings_are_bounded_to_fit_in_cache() {
     let decoded = decode_cached(&encoded).expect("bounded warnings decode cleanly");
 
     assert_eq!(decoded.warnings[0].id, "big-0");
+}
+
+#[test]
+fn failed_or_truncated_cap_fetches_mark_incomplete_while_404_and_410_stay_complete() {
+    let addr_cell: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
+    let addr_for_handler = Arc::clone(&addr_cell);
+
+    let server = MockServer::start(move |path| {
+        let addr = addr_for_handler.lock().unwrap();
+
+        if path == "/meteoalarm/atom-germany" {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+    <cap:severity>Severe</cap:severity>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+    <cap:identifier>cap-fail</cap:identifier>
+    <link type="application/cap+xml" href="http://{addr}/cap/fail.xml"/>
+  </entry>
+</feed>"#
+            );
+
+            MockReply::ok(xml)
+        } else if path == "/meteoalarm/atom-austria" {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>AT503</value></cap:geocode>
+    <cap:severity>Moderate</cap:severity>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+    <cap:identifier>cap-404</cap:identifier>
+    <link type="application/cap+xml" href="http://{addr}/cap/withdrawn-404.xml"/>
+  </entry>
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>AT503</value></cap:geocode>
+    <cap:severity>Moderate</cap:severity>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+    <cap:identifier>cap-410</cap:identifier>
+    <link type="application/cap+xml" href="http://{addr}/cap/withdrawn-410.xml"/>
+  </entry>
+</feed>"#
+            );
+
+            MockReply::ok(xml)
+        } else if path == "/meteoalarm/atom-spain" {
+            let mut xml = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">"#,
+            );
+
+            for idx in 0..=MAX_CAP_FETCHES {
+                xml.push_str(&format!(
+                    r#"<entry>
+  <cap:geocode><valueName>EMMA_ID</valueName><value>ES217</value></cap:geocode>
+  <cap:severity>Moderate</cap:severity>
+  <cap:status>Actual</cap:status>
+  <cap:scope>Public</cap:scope>
+  <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+  <cap:identifier>es-{idx}</cap:identifier>
+  <link type="application/cap+xml" href="http://{addr}/cap/es-{idx}.xml"/>
+</entry>"#
+                ));
+            }
+
+            xml.push_str("</feed>");
+            MockReply::ok(xml)
+        } else if path == "/cap/fail.xml" {
+            MockReply::status(500, b"boom")
+        } else if path == "/cap/withdrawn-404.xml" {
+            MockReply::status(404, b"gone")
+        } else if path == "/cap/withdrawn-410.xml" {
+            MockReply::status(410, b"gone")
+        } else if path.starts_with("/cap/es-") {
+            MockReply::ok(
+                REAL_SPAIN_CAP_XML
+                    .replace("2027-01-02T14:59:59+01:00", "2035-01-02T14:59:59+01:00"),
+            )
+        } else {
+            MockReply::status(404, b"missing")
+        }
+    });
+
+    *addr_cell.lock() = Some(server.addr);
+
+    let client =
+        SkyClient::new(Proxies::None, Trust::System, None).with_endpoints(server.endpoints());
+    let stop = Stop::new();
+
+    let de = client
+        .fetch_warnings(
+            &WarningTarget::new(
+                Coords::new(49.0, 11.0).unwrap(),
+                Some("DE".to_owned()),
+                "de",
+            ),
+            &stop,
+        )
+        .unwrap();
+
+    assert!(!de.complete);
+    assert!(de.warnings.is_empty());
+
+    let at = client
+        .fetch_warnings(
+            &WarningTarget::new(
+                Coords::new(47.8, 13.0).unwrap(),
+                Some("AT".to_owned()),
+                "en",
+            )
+            .with_region_codes(vec!["AT503".to_owned()]),
+            &stop,
+        )
+        .unwrap();
+
+    assert!(at.complete);
+    assert!(at.warnings.is_empty());
+
+    let es = client
+        .fetch_warnings(
+            &WarningTarget::new(
+                Coords::new(42.1, -8.5).unwrap(),
+                Some("ES".to_owned()),
+                "en",
+            ),
+            &stop,
+        )
+        .unwrap();
+
+    assert!(!es.complete);
+}
+
+#[test]
+fn code_only_country_with_no_region_match_marks_incomplete_and_every_country_is_accounted_for() {
+    let known_polygon_countries = ["CH", "GB", "NO"];
+    let known_unmapped = ["AD", "EE", "IL", "LU", "SE", "UA"];
+
+    for &(iso, _) in meteoalarm_countries() {
+        let in_emma = emma_has_country(iso);
+        let is_poly = known_polygon_countries.contains(&iso);
+        let is_unmapped = known_unmapped.contains(&iso);
+
+        assert!(
+            in_emma || is_poly || is_unmapped,
+            "country {iso} is neither in EMMA table nor accounted for"
+        );
+    }
+
+    let addr_cell: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
+    let addr_for_handler = Arc::clone(&addr_cell);
+
+    let server = MockServer::start(move |path| {
+        let addr = addr_for_handler.lock().unwrap();
+
+        if path == "/meteoalarm/atom-estonia" {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>EE001</value></cap:geocode>
+    <cap:severity>Severe</cap:severity>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+    <cap:identifier>ee-1</cap:identifier>
+    <link type="application/cap+xml" href="http://{addr}/cap/ee-1.xml"/>
+  </entry>
+</feed>"#
+            );
+
+            MockReply::ok(xml)
+        } else {
+            MockReply::status(404, b"missing")
+        }
+    });
+
+    *addr_cell.lock() = Some(server.addr);
+
+    let client =
+        SkyClient::new(Proxies::None, Trust::System, None).with_endpoints(server.endpoints());
+    let stop = Stop::new();
+
+    let ee = client
+        .fetch_warnings(
+            &WarningTarget::new(
+                Coords::new(59.4, 24.7).unwrap(),
+                Some("EE".to_owned()),
+                "en",
+            ),
+            &stop,
+        )
+        .unwrap();
+
+    assert!(!ee.complete);
+}
+
+#[test]
+fn truncated_atom_feed_ending_before_closing_tag_is_refused() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let truncated = br#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:status>Actual</cap:status>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/a"/>
+  </entry>"#;
+
+    assert!(matches!(
+        parse_meteoalarm_atom(truncated, now),
+        Err(Error::NotUnderstood {
+            what: Malformed::Xml
+        })
+    ));
+}
+
+#[test]
+fn polygons_in_nws_eccc_and_cap_honour_the_border_margin_for_rounded_coordinates() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let just_outside_eccc = WarningTarget::new(
+        Coords::new(54.96, -112.5).unwrap(),
+        Some("CA".to_owned()),
+        "en",
+    );
+
+    let eccc = parse_eccc_geojson(REAL_ECCC_GEOJSON.as_bytes(), &just_outside_eccc, now).unwrap();
+
+    assert_eq!(eccc.len(), 1);
+
+    let far_outside_eccc = WarningTarget::new(
+        Coords::new(54.8, -112.5).unwrap(),
+        Some("CA".to_owned()),
+        "en",
+    );
+
+    assert!(
+        parse_eccc_geojson(REAL_ECCC_GEOJSON.as_bytes(), &far_outside_eccc, now)
+            .unwrap()
+            .is_empty()
+    );
+
+    let nws_poly = r#"{
+        "features": [{
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                    [-100.0, 40.0],
+                    [-99.0, 40.0],
+                    [-99.0, 41.0],
+                    [-100.0, 41.0],
+                    [-100.0, 40.0]
+                ]]
+            },
+            "properties": {
+                "id": "nws-border",
+                "status": "Actual",
+                "messageType": "Alert",
+                "severity": "Severe",
+                "event": "Severe Thunderstorm Warning",
+                "sent": "2027-01-02T05:00:00Z",
+                "expires": "2027-01-02T12:00:00Z"
+            }
+        }]
+    }"#;
+    let nws_near = WarningTarget::new(
+        Coords::new(39.96, -99.5).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+
+    assert_eq!(
+        parse_nws_geojson(nws_poly.as_bytes(), &nws_near, now)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let cap_near = WarningTarget::new(
+        Coords::new(70.0, 20.0).unwrap(),
+        Some("NO".to_owned()),
+        "no",
+    );
+
+    assert_eq!(
+        parse_cap_xml(
+            REAL_NORWAY_CAP_XML.as_bytes(),
+            WarningSource::MeteoAlarm,
+            &cap_near,
+            now
+        )
+        .unwrap()
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn two_places_in_the_same_country_share_one_meteoalarm_atom_feed_fetch() {
+    let addr_cell: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
+    let addr_for_handler = Arc::clone(&addr_cell);
+
+    let server = MockServer::start(move |path| {
+        let addr = addr_for_handler.lock().unwrap();
+
+        if path == "/meteoalarm/atom-germany" {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+    <cap:severity>Severe</cap:severity>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+    <cap:identifier>de-shared</cap:identifier>
+    <link type="application/cap+xml" href="http://{addr}/cap/de-shared.xml"/>
+  </entry>
+</feed>"#
+            );
+
+            MockReply::ok(xml)
+        } else if path == "/cap/de-shared.xml" {
+            MockReply::ok(
+                REAL_GERMANY_CAP_XML
+                    .replace("2027-01-02T12:00:00+01:00", "2035-01-01T12:00:00+01:00"),
+            )
+        } else {
+            MockReply::status(404, b"missing")
+        }
+    });
+
+    *addr_cell.lock() = Some(server.addr);
+
+    let client =
+        SkyClient::new(Proxies::None, Trust::System, None).with_endpoints(server.endpoints());
+    let stop = Stop::new();
+
+    let place_one = WarningTarget::new(
+        Coords::new(49.0, 11.0).unwrap(),
+        Some("DE".to_owned()),
+        "de",
+    );
+    let place_two = WarningTarget::new(
+        Coords::new(52.5, 13.4).unwrap(),
+        Some("DE".to_owned()),
+        "de",
+    );
+
+    let first = client.fetch_warnings(&place_one, &stop).unwrap();
+    let second = client.fetch_warnings(&place_two, &stop).unwrap();
+
+    assert_eq!(first.warnings.len(), 1);
+    assert!(second.warnings.is_empty());
+
+    let atom_requests = server
+        .requests()
+        .into_iter()
+        .filter(|req| req.path == "/meteoalarm/atom-germany")
+        .count();
+
+    assert_eq!(atom_requests, 1);
 }

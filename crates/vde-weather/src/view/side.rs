@@ -31,6 +31,8 @@ struct Told {
     name: String,
     temperature: String,
     sign: Option<Icon>,
+    warning_is_high: bool,
+    warning_label: Option<String>,
     curve: Option<Curve>,
 }
 
@@ -185,6 +187,8 @@ fn told_of(app: &Weather, place: &WeatherPlace) -> Told {
             name: place.name.clone(),
             temperature: String::new(),
             sign: None,
+            warning_is_high: false,
+            warning_label: None,
             curve: None,
         };
     };
@@ -213,10 +217,33 @@ fn told_of(app: &Weather, place: &WeatherPlace) -> Told {
         None
     };
 
+    let active = app.active_warnings_of(forecast);
+    let (sign, warning_is_high, warning_label) = if let Some(top) = active.first() {
+        let label = if active.len() == 1 {
+            words::warning_summary(top.event.clone(), top.severity.name())
+        } else {
+            words::warning_summary_more(
+                top.event.clone(),
+                (active.len() - 1) as i64,
+                top.severity.name(),
+            )
+        };
+
+        (
+            Some(super::warnings::icon_for(top.severity)),
+            top.severity.is_high(),
+            Some(label),
+        )
+    } else {
+        (Some(super::sign_of(moment.sky, moment.is_day)), false, None)
+    };
+
     Told {
         name: place.name.clone(),
         temperature: telling.temperature(moment.temperature_c),
-        sign: Some(super::sign_of(moment.sky, moment.is_day)),
+        sign,
+        warning_is_high,
+        warning_label,
         curve,
     }
 }
@@ -259,11 +286,17 @@ fn menu_of(at: usize, count: usize) -> Menus<Message> {
 }
 
 fn spoken(told: &Told) -> String {
-    if told.temperature.is_empty() {
-        told.name.clone()
-    } else {
-        format!("{}, {}", told.name, told.temperature)
+    let mut parts = vec![told.name.as_str()];
+
+    if !told.temperature.is_empty() {
+        parts.push(told.temperature.as_str());
     }
+
+    if let Some(warning) = told.warning_label.as_deref() {
+        parts.push(warning);
+    }
+
+    parts.join(", ")
 }
 
 fn row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
@@ -277,6 +310,8 @@ fn row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
     let inner = drawn(ROW * share, move |rect, on| {
         let (ink, sign_ink) = if is_chosen {
             (on.wear.accent_ink, on.wear.accent_ink)
+        } else if told.warning_is_high {
+            (on.wear.text, on.wear.warning)
         } else {
             (on.wear.text, on.wear.faint)
         };
@@ -378,6 +413,8 @@ fn small_row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
     let inner = drawn(RAIL_ROW * share, move |rect, on| {
         let (ink, sign_ink) = if is_chosen {
             (on.wear.accent_ink, on.wear.accent_ink)
+        } else if told.warning_is_high {
+            (on.wear.text, on.wear.warning)
         } else {
             (on.wear.text, on.wear.faint)
         };

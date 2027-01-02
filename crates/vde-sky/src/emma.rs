@@ -22,6 +22,15 @@ struct EmmaRegion {
 
 static TABLE: OnceLock<Vec<EmmaRegion>> = OnceLock::new();
 
+pub fn emma_has_country(country_code: &str) -> bool {
+    let Some(country) = normalize_country(country_code) else {
+        return false;
+    };
+    let table = TABLE.get_or_init(|| decode_table(EMMA_BYTES));
+
+    table.iter().any(|region| region.country == country)
+}
+
 pub fn emma_regions_for(country_code: &str, coords: Coords) -> Vec<String> {
     let Some(country) = normalize_country(country_code) else {
         return Vec::new();

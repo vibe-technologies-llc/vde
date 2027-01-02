@@ -12,7 +12,10 @@ use jiff::{
 use vde_dates::Dates;
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
-use vde_sky::{Coords, Units, parse_air_quality, parse_forecast, parse_geocoding};
+use vde_sky::{
+    Coords, Units, Warning, WarningCertainty, WarningSeverity, WarningSource, WarningUrgency,
+    parse_air_quality, parse_forecast, parse_geocoding,
+};
 use vde_toolkit::{
     Offscreen, OwnAsked, Steer, Towards,
     config::{Deep, Degrees, Fast, Settings, Tenths, WeatherPlace},
@@ -59,6 +62,23 @@ fn place(name: &str, region: &str, latitude: f64, longitude: f64) -> WeatherPlac
     WeatherPlace {
         name: name.to_owned(),
         region: region.to_owned(),
+        country_code: "US".to_owned(),
+        latitude: Tenths::of(latitude),
+        longitude: Tenths::of(longitude),
+    }
+}
+
+fn place_in(
+    name: &str,
+    region: &str,
+    country_code: &str,
+    latitude: f64,
+    longitude: f64,
+) -> WeatherPlace {
+    WeatherPlace {
+        name: name.to_owned(),
+        region: region.to_owned(),
+        country_code: country_code.to_owned(),
         latitude: Tenths::of(latitude),
         longitude: Tenths::of(longitude),
     }
@@ -642,6 +662,7 @@ fn build_window(
 
         forecast.coords = coords;
         forecast.air = Some(parse_air_quality(AIR_JSON.as_bytes()).unwrap());
+        forecast.warnings_fetched_at = Some(fetched_at);
         window.says(Message::Answered(coords, Ok(Box::new(forecast))));
     }
 
@@ -866,6 +887,175 @@ fn the_window_in_all_its_states() {
     );
 
     save(&renderer, "a-large-dark", &mut large_dark);
+}
+
+fn sample_warnings(at: Timestamp, count: usize) -> Vec<Warning> {
+    let onset = Timestamp::from_second(at.as_second() - 2 * 3600).unwrap();
+    let all = vec![
+        Warning {
+            id: "w-extreme".to_owned(),
+            source: WarningSource::Nws,
+            event: "Storm Warning".to_owned(),
+            severity: WarningSeverity::Extreme,
+            certainty: WarningCertainty::Observed,
+            urgency: WarningUrgency::Immediate,
+            area: "Northport and Outer Skerries".to_owned(),
+            sent: onset,
+            onset: Some(onset),
+            expires: Timestamp::from_second(at.as_second() + 4 * 3600).unwrap(),
+            headline: Some("Severe coastal storm with gusts over 110 km/h".to_owned()),
+            description: "Damaging southwest gales with gusts over 110 km/h and heavy rain are moving across the coast.".to_owned(),
+            instruction: Some("Stay indoors and keep away from exposed headlands and harbour walls.".to_owned()),
+            sender: "National Weather Service".to_owned(),
+            link: Some("https://www.weather.gov/alerts/example".to_owned()),
+            language: Some("en-US".to_owned()),
+        },
+        Warning {
+            id: "w-severe".to_owned(),
+            source: WarningSource::Nws,
+            event: "Gale Warning".to_owned(),
+            severity: WarningSeverity::Severe,
+            certainty: WarningCertainty::Likely,
+            urgency: WarningUrgency::Expected,
+            area: "Skerry Coast".to_owned(),
+            sent: onset,
+            onset: Some(onset),
+            expires: Timestamp::from_second(at.as_second() + 6 * 3600).unwrap(),
+            headline: Some("Southwest gales with gusts up to 95 km/h".to_owned()),
+            description: "Strong southwest winds of 65 to 75 km/h with gusts up to 95 km/h are expected along exposed coasts through the evening.".to_owned(),
+            instruction: Some("Secure loose outdoor objects and avoid coastal paths.".to_owned()),
+            sender: "National Weather Service".to_owned(),
+            link: Some("https://www.weather.gov/alerts/example-2".to_owned()),
+            language: Some("en-US".to_owned()),
+        },
+        Warning {
+            id: "w-severe-rain".to_owned(),
+            source: WarningSource::Nws,
+            event: "Heavy Rain Warning".to_owned(),
+            severity: WarningSeverity::Severe,
+            certainty: WarningCertainty::Likely,
+            urgency: WarningUrgency::Expected,
+            area: "Skerry Coast".to_owned(),
+            sent: onset,
+            onset: Some(Timestamp::from_second(at.as_second() + 3600).unwrap()),
+            expires: Timestamp::from_second(at.as_second() + 9 * 3600).unwrap(),
+            headline: None,
+            description: "40 to 60 mm of rain expected within 6 hours.".to_owned(),
+            instruction: None,
+            sender: "National Weather Service".to_owned(),
+            link: None,
+            language: Some("en-US".to_owned()),
+        },
+        Warning {
+            id: "w-moderate".to_owned(),
+            source: WarningSource::Nws,
+            event: "Coastal Flood Advisory".to_owned(),
+            severity: WarningSeverity::Moderate,
+            certainty: WarningCertainty::Possible,
+            urgency: WarningUrgency::Future,
+            area: "Low-lying Harbour Roads".to_owned(),
+            sent: onset,
+            onset: Some(onset),
+            expires: Timestamp::from_second(at.as_second() + 10 * 3600).unwrap(),
+            headline: None,
+            description: "Minor flooding around high tide in low-lying shoreline roads.".to_owned(),
+            instruction: None,
+            sender: "National Weather Service".to_owned(),
+            link: None,
+            language: Some("en-US".to_owned()),
+        },
+        Warning {
+            id: "w-minor".to_owned(),
+            source: WarningSource::Nws,
+            event: "Frost Advisory".to_owned(),
+            severity: WarningSeverity::Minor,
+            certainty: WarningCertainty::Possible,
+            urgency: WarningUrgency::Future,
+            area: "Inland Valleys".to_owned(),
+            sent: onset,
+            onset: Some(Timestamp::from_second(at.as_second() + 8 * 3600).unwrap()),
+            expires: Timestamp::from_second(at.as_second() + 16 * 3600).unwrap(),
+            headline: None,
+            description: "Patchy frost overnight in sheltered valleys.".to_owned(),
+            instruction: None,
+            sender: "National Weather Service".to_owned(),
+            link: None,
+            language: Some("en-US".to_owned()),
+        },
+    ];
+
+    all.into_iter().take(count).collect()
+}
+
+fn set_warnings(
+    window: &mut Offscreen<Weather>,
+    shown: &Shown,
+    at: Timestamp,
+    warnings: Vec<Warning>,
+    incomplete: bool,
+) {
+    let coords = Coords::new(
+        shown.place.latitude.degrees(),
+        shown.place.longitude.degrees(),
+    )
+    .unwrap();
+    let mut forecast = parse_forecast(forecast_json(shown).as_bytes(), at).unwrap();
+
+    forecast.coords = coords;
+    forecast.air = Some(parse_air_quality(AIR_JSON.as_bytes()).unwrap());
+    forecast.warnings = warnings;
+    forecast.warnings_fetched_at = Some(at);
+    forecast.warnings_incomplete = incomplete;
+    window.says(Message::Answered(coords, Ok(Box::new(forecast))));
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_window_with_warnings_in_all_looks() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let at = now();
+    let places = four(Kind::Storm);
+
+    for (tag, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut none = build_window(&renderer, appearance, 1.0, WIDE, &places, at);
+
+        save(&renderer, &format!("a-warnings-none-{tag}"), &mut none);
+
+        let mut one = build_window(&renderer, appearance, 1.0, WIDE, &places, at);
+
+        set_warnings(&mut one, &places[0], at, sample_warnings(at, 1), false);
+        save(&renderer, &format!("a-warnings-one-{tag}"), &mut one);
+
+        one.says(Message::TogglesWarning("w-extreme".to_owned()));
+        save(&renderer, &format!("a-warnings-unfolded-{tag}"), &mut one);
+
+        let mut five = build_window(&renderer, appearance, 1.0, WIDE, &places, at);
+
+        set_warnings(&mut five, &places[0], at, sample_warnings(at, 5), false);
+        save(&renderer, &format!("a-warnings-five-{tag}"), &mut five);
+
+        let mut narrow = build_window(&renderer, appearance, 1.0, NARROW, &places, at);
+
+        set_warnings(&mut narrow, &places[0], at, sample_warnings(at, 2), false);
+        narrow.says(Message::TogglesWarning("w-extreme".to_owned()));
+        save(&renderer, &format!("a-warnings-narrow-{tag}"), &mut narrow);
+    }
+
+    let mut large = build_window(&renderer, Appearance::Light, 2.0, WIDE, &places, at);
+
+    set_warnings(&mut large, &places[0], at, sample_warnings(at, 1), false);
+    large.says(Message::TogglesWarning("w-extreme".to_owned()));
+    save(&renderer, "a-warnings-large-light", &mut large);
+
+    let mut quiet_places = four(Kind::Rest);
+
+    quiet_places[0].place = place_in("Valparaíso", "Chile", "CL", -33.0, -71.6);
+
+    let mut quiet = build_window(&renderer, Appearance::Dark, 1.0, WIDE, &quiet_places, at);
+
+    save(&renderer, "a-warnings-quiet-dark", &mut quiet);
 }
 
 #[test]

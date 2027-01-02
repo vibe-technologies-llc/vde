@@ -9,13 +9,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_dates::Dates;
 use vde_fetching::{Proxies, Trust};
-use vde_sky::{Coords, Endpoints, SkyClient, parse_forecast};
+use vde_sky::{
+    Coords, Endpoints, SkyClient, Units, Warning, WarningCertainty, WarningSeverity, WarningSource,
+    WarningUrgency, parse_forecast,
+};
 use vde_toolkit::{
-    Offscreen, OwnAsked, Shuffle, Steer, Towards,
+    Offscreen, OwnAsked, Shuffle, Steer, Towards, Wish,
     config::{Deep, Degrees, Fast, Settings, WeatherPlace},
     widgets::{Measure, Shape},
 };
@@ -129,6 +133,9 @@ impl Server {
             forecast: format!("http://{}/forecast", self.addr),
             air_quality: format!("http://{}/air", self.addr),
             geocoding: format!("http://{}/search", self.addr),
+            nws_alerts: format!("http://{}/nws", self.addr),
+            meteoalarm_atom: format!("http://{}/meteoalarm-", self.addr),
+            eccc_alerts: format!("http://{}/eccc", self.addr),
         })
     }
 
@@ -162,6 +169,7 @@ impl Window {
 
         app.client = Some(Arc::new(server.client()));
         app.writer = Arc::new(move |places| writes.lock().send(places).is_ok());
+        app.opener = Arc::new(|_| true);
         app.frozen = Some(fixtures::now());
         app.here = fixtures::here();
 
@@ -830,4 +838,599 @@ fn moving_the_pointer_inside_one_hour_does_not_change_pointed_hour() {
     });
 
     assert_eq!(window.app().pointed, Some(4));
+}
+
+fn sample_warning(
+    id: &str,
+    event: &str,
+    severity: WarningSeverity,
+    onset: Timestamp,
+    expires: Timestamp,
+    description: &str,
+) -> Warning {
+    Warning {
+        id: id.to_owned(),
+        source: WarningSource::Nws,
+        event: event.to_owned(),
+        severity,
+        certainty: WarningCertainty::Likely,
+        urgency: WarningUrgency::Expected,
+        area: "Coastal District".to_owned(),
+        sent: onset,
+        onset: Some(onset),
+        expires,
+        headline: Some(format!("{event} in effect")),
+        description: description.to_owned(),
+        instruction: Some("Stay indoors and avoid coastal roads.".to_owned()),
+        sender: "NWS Coastal Office".to_owned(),
+        link: Some("https://www.weather.gov/alerts/example".to_owned()),
+        language: Some("en-US".to_owned()),
+    }
+}
+
+fn ts(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn given_with_warnings(weather: fixtures::Weather, warnings: Vec<Warning>) -> Window {
+    let mut window = Window::made(
+        vec![fixtures::place_in("Port Callow", "US", 56.4, -5.5)],
+        Server::start(),
+    );
+    let coords = Coords::new(56.4, -5.5).unwrap();
+    let mut forecast = parse_forecast(weather.forecast().as_bytes(), fixtures::now()).unwrap();
+
+    forecast.warnings = warnings;
+    forecast.warnings_fetched_at = Some(fixtures::now());
+    window.says(Message::Answered(coords, Ok(Box::new(forecast))));
+    window
+}
+
+#[test]
+fn no_warnings_shows_nothing_about_warnings() {
+    let window = given_with_warnings(fixtures::Weather::default(), Vec::new());
+
+    assert!(!window.shows("Until "));
+    assert!(!window.shows("What to do"));
+    assert!(!window.shows("Issued by"));
+    assert!(!window.shows("Official warnings are not available"));
+    assert!(!window.shows("Official warnings could not be checked"));
+}
+
+#[test]
+fn window_distinguishes_no_warnings_from_unavailable_unchecked_and_incomplete() {
+    let mut unsupported = Window::made(
+        vec![fixtures::place_in("Tokyo", "JP", 35.7, 139.7)],
+        Server::start(),
+    );
+    let coords = Coords::new(35.7, 139.7).unwrap();
+    let forecast = parse_forecast(
+        fixtures::Weather::default().forecast().as_bytes(),
+        fixtures::now(),
+    )
+    .unwrap();
+
+    unsupported.says(Message::Answered(coords, Ok(Box::new(forecast))));
+
+    assert!(
+        unsupported.shows("Official warnings are not available for this place"),
+        "{}",
+        unsupported.reads()
+    );
+
+    let mut unchecked = Window::made(
+        vec![fixtures::place_in("Port Callow", "US", 56.4, -5.5)],
+        Server::start(),
+    );
+    let us_coords = Coords::new(56.4, -5.5).unwrap();
+    let unchecked_forecast = parse_forecast(
+        fixtures::Weather::default().forecast().as_bytes(),
+        fixtures::now(),
+    )
+    .unwrap();
+
+    unchecked.says(Message::Answered(
+        us_coords,
+        Ok(Box::new(unchecked_forecast)),
+    ));
+
+    assert!(
+        unchecked.shows("Official warnings could not be checked"),
+        "{}",
+        unchecked.reads()
+    );
+
+    let warning = sample_warning(
+        "w-partial",
+        "Gale Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "Gale winds.",
+    );
+    let mut partial = Window::made(
+        vec![fixtures::place_in("Port Callow", "US", 56.4, -5.5)],
+        Server::start(),
+    );
+    let mut partial_forecast = parse_forecast(
+        fixtures::Weather::default().forecast().as_bytes(),
+        fixtures::now(),
+    )
+    .unwrap();
+
+    partial_forecast.warnings = vec![warning];
+    partial_forecast.warnings_fetched_at = Some(fixtures::now());
+    partial_forecast.warnings_incomplete = true;
+    partial.says(Message::Answered(us_coords, Ok(Box::new(partial_forecast))));
+
+    assert!(
+        partial.shows("Severe · Gale Warning"),
+        "{}",
+        partial.reads()
+    );
+    assert!(
+        partial.shows("Some official warnings could not be checked"),
+        "{}",
+        partial.reads()
+    );
+}
+
+#[test]
+fn old_settings_without_country_code_backfills_country_and_fetches_warnings() {
+    let old_toml = r#"[weather]
+temperature = "celsius"
+
+[[weather.places]]
+name = "Elmsby"
+region = "Northshire"
+latitude = 55.1
+longitude = -2.0
+"#;
+    let temp_path = std::env::temp_dir().join(format!(
+        "vde-weather-old-settings-{}.toml",
+        std::process::id()
+    ));
+
+    std::fs::write(&temp_path, old_toml).unwrap();
+
+    let settings = Settings::read(&temp_path).unwrap();
+    let _ = std::fs::remove_file(&temp_path);
+
+    assert_eq!(settings.weather.places.len(), 1);
+    assert!(settings.weather.places[0].country_code.is_empty());
+
+    let server = Server::start();
+
+    server.answers(|path| {
+        if path.starts_with("/forecast") {
+            ok(fixtures::Weather::default().forecast())
+        } else if path.starts_with("/air") {
+            ok(fixtures::AIR)
+        } else if path.starts_with("/search") {
+            ok(r#"{"results":[{"id":1,"name":"Elmsby","latitude":55.12,"longitude":-2.04,"country_code":"US","admin1":"Northshire"}]}"#)
+        } else if path.starts_with("/nws") {
+            ok(r#"{
+                "type": "FeatureCollection",
+                "features": [{
+                    "properties": {
+                        "id": "backfill-1",
+                        "status": "Actual",
+                        "messageType": "Alert",
+                        "severity": "Severe",
+                        "event": "Gale Warning",
+                        "sent": "2027-01-02T12:00:00Z",
+                        "expires": "2035-01-02T18:00:00Z",
+                        "senderName": "NWS Office",
+                        "description": "Strong winds."
+                    }
+                }]
+            }"#)
+        } else {
+            ok("{}")
+        }
+    });
+
+    let mut window = Window::made(settings.weather.places, server);
+
+    window.says(Message::Begins);
+    window.waits_for(|window| {
+        window.app().places[0].country_code == "US"
+            && window
+                .app()
+                .known_of(&window.app().places[0])
+                .and_then(|known| known.forecast.as_ref())
+                .is_some_and(|forecast| !forecast.warnings.is_empty())
+    });
+
+    let written = window.written.recv_timeout(LONG).unwrap();
+
+    assert_eq!(written[0].country_code, "US");
+    assert!(window.shows("Severe · Gale Warning"), "{}", window.reads());
+}
+
+#[test]
+fn locate_job_searches_with_the_persons_language() {
+    let server = Server::start();
+
+    server.answers(|path| {
+        if path.starts_with("/search") && path.contains("language=de") {
+            ok(r#"{"results":[{"id":1,"name":"München","latitude":48.14,"longitude":11.58,"country_code":"DE","admin1":"Bayern"}]}"#)
+        } else {
+            ok(r#"{"results":[]}"#)
+        }
+    });
+
+    let client = server.client();
+    let stop = vde_fetching::Stop::new();
+
+    let code = crate::asking::locate_place(
+        &client,
+        "München",
+        Coords::new(48.1, 11.6).unwrap(),
+        "de",
+        &stop,
+    );
+
+    assert_eq!(code.as_deref(), Some("DE"));
+
+    let asked = server.asked.lock().clone();
+
+    assert!(
+        asked.iter().any(|path| path.contains("language=de")),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn failed_warning_refresh_in_window_keeps_earlier_unexpired_warnings() {
+    let warning = sample_warning(
+        "w-keep",
+        "Storm Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "High winds.",
+    );
+    let mut window = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+    let coords = Coords::new(56.4, -5.5).unwrap();
+    let mut fresh_without_warnings = parse_forecast(
+        fixtures::Weather::default().forecast().as_bytes(),
+        fixtures::now(),
+    )
+    .unwrap();
+
+    fresh_without_warnings.warnings_incomplete = true;
+    window.says(Message::Answered(
+        coords,
+        Ok(Box::new(fresh_without_warnings)),
+    ));
+
+    assert!(window.shows("Severe · Storm Warning"), "{}", window.reads());
+    assert!(
+        window.shows("Some official warnings could not be checked"),
+        "{}",
+        window.reads()
+    );
+}
+
+#[test]
+fn one_warning_stands_above_the_day_and_unfolds_by_keys() {
+    let warning = sample_warning(
+        "w-1",
+        "Gale Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "Strong southwest gales with gusts to 95 km/h along exposed coasts.",
+    );
+    let mut window = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+
+    assert!(window.shows("Severe · Gale Warning"), "{}", window.reads());
+    assert!(window.shows("Until 19:00"), "{}", window.reads());
+    assert!(!window.shows("What to do"));
+    assert!(!window.shows("Issued by"));
+
+    let mut unfolded = false;
+
+    for tabs in 1..=16 {
+        let mut attempt = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+
+        for _ in 0..tabs {
+            attempt.presses(Key::Tab, Modifiers::NONE);
+        }
+
+        attempt.presses(Key::Enter, Modifiers::NONE);
+
+        if attempt.app().unfolded_warnings.contains("w-1") {
+            window = attempt;
+            unfolded = true;
+            break;
+        }
+    }
+
+    assert!(unfolded, "warning should unfold via Tab and Enter");
+    assert!(window.shows("Strong southwest gales"));
+    assert!(window.shows("What to do"));
+    assert!(window.shows("Stay indoors and avoid coastal roads."));
+    assert!(window.shows("Issued by NWS Coastal Office"));
+    assert!(window.shows("Open warning"));
+}
+
+#[test]
+fn five_warnings_are_ordered_by_severity_then_time_and_sidebar_counts_extras() {
+    let warnings = vec![
+        sample_warning(
+            "w-minor",
+            "Frost Advisory",
+            WarningSeverity::Minor,
+            ts("2027-01-02T11:00:00Z"),
+            ts("2027-01-02T19:00:00Z"),
+            "Patchy frost.",
+        ),
+        sample_warning(
+            "w-severe-late",
+            "Heavy Rain Warning",
+            WarningSeverity::Severe,
+            ts("2027-01-02T15:00:00Z"),
+            ts("2027-01-02T22:00:00Z"),
+            "Heavy rain later.",
+        ),
+        sample_warning(
+            "w-extreme",
+            "Tornado Warning",
+            WarningSeverity::Extreme,
+            ts("2027-01-02T13:30:00Z"),
+            ts("2027-01-02T16:00:00Z"),
+            "Take shelter immediately.",
+        ),
+        sample_warning(
+            "w-severe-early",
+            "Gale Warning",
+            WarningSeverity::Severe,
+            ts("2027-01-02T12:00:00Z"),
+            ts("2027-01-02T18:00:00Z"),
+            "Gale force winds now.",
+        ),
+        sample_warning(
+            "w-moderate",
+            "High Surf Advisory",
+            WarningSeverity::Moderate,
+            ts("2027-01-02T12:00:00Z"),
+            ts("2027-01-02T20:00:00Z"),
+            "Large breaking waves.",
+        ),
+    ];
+
+    let mut window = given_with_warnings(fixtures::Weather::default(), warnings);
+
+    let forecast = window
+        .app()
+        .known_of(&window.app().places[0])
+        .unwrap()
+        .forecast
+        .as_ref()
+        .unwrap();
+    let ordered: Vec<&str> = window
+        .app()
+        .active_warnings_of(forecast)
+        .into_iter()
+        .map(|warning| warning.id.as_str())
+        .collect();
+
+    assert_eq!(
+        ordered,
+        [
+            "w-extreme",
+            "w-severe-early",
+            "w-severe-late",
+            "w-moderate",
+            "w-minor",
+        ]
+    );
+
+    let shown = window.reads();
+
+    assert!(shown.contains("Extreme · Tornado Warning"), "{shown}");
+    assert!(shown.contains("Severe · Gale Warning"), "{shown}");
+    assert!(shown.contains("Severe · Heavy Rain Warning"), "{shown}");
+    assert!(shown.contains("Moderate · High Surf Advisory"), "{shown}");
+    assert!(shown.contains("Minor · Frost Advisory"), "{shown}");
+
+    let tree = format!("{:?}", window.face.heard());
+
+    assert!(tree.contains("Extreme · Tornado Warning (+4)"), "{tree}");
+}
+
+#[test]
+fn a_very_long_warning_text_renders_without_hiding_the_day() {
+    let long_body =
+        "Heavy rain and flooding expected across low-lying valleys and coastal roads. ".repeat(30);
+    let warning = sample_warning(
+        "w-long",
+        "Flood Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T20:00:00Z"),
+        &long_body,
+    );
+    let mut window = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+
+    window.face.is_sized(980, 1600);
+    window.says(Message::TogglesWarning("w-long".to_owned()));
+
+    assert!(window.shows("Flood Warning"));
+    assert!(window.shows("Heavy rain and flooding"));
+    assert!(window.shows("What to do"));
+    assert!(window.shows("Issued by NWS Coastal Office"));
+}
+
+#[test]
+fn a_new_severe_warning_is_read_aloud_once_and_exposed_to_screen_readers() {
+    let minor = sample_warning(
+        "w-minor",
+        "Frost Advisory",
+        WarningSeverity::Minor,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "Light frost.",
+    );
+    let mut window = given_with_warnings(fixtures::Weather::default(), vec![minor]);
+
+    let first_announcements: Vec<String> = window
+        .face
+        .wishes()
+        .into_iter()
+        .filter_map(|wish| match wish {
+            Wish::Announce(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+
+    assert!(first_announcements.is_empty());
+
+    let severe = sample_warning(
+        "w-severe",
+        "Storm Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "Severe storm approaching.",
+    );
+    let coords = Coords::new(56.4, -5.5).unwrap();
+    let mut forecast = parse_forecast(
+        fixtures::Weather::default().forecast().as_bytes(),
+        fixtures::now(),
+    )
+    .unwrap();
+
+    forecast.warnings = vec![severe];
+    forecast.warnings_fetched_at = Some(fixtures::now());
+
+    window.says(Message::Answered(coords, Ok(Box::new(forecast.clone()))));
+
+    let second_announcements: Vec<String> = window
+        .face
+        .wishes()
+        .into_iter()
+        .filter_map(|wish| match wish {
+            Wish::Announce(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(second_announcements.len(), 1);
+    assert!(second_announcements[0].contains("Severe warning for Port Callow"));
+    assert!(second_announcements[0].contains("Storm Warning"));
+
+    window.says(Message::Answered(coords, Ok(Box::new(forecast))));
+
+    let repeat_announcements: Vec<String> = window
+        .face
+        .wishes()
+        .into_iter()
+        .filter_map(|wish| match wish {
+            Wish::Announce(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+
+    assert!(repeat_announcements.is_empty());
+
+    let tree = format!("{:?}", window.face.heard());
+
+    assert!(tree.contains("Severe: Storm Warning"), "{tree}");
+}
+
+#[test]
+fn an_expired_warning_disappears_while_the_window_is_open_without_asking_the_network() {
+    let warning = sample_warning(
+        "w-expire",
+        "Gale Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T14:30:00Z"),
+        "Gale winds.",
+    );
+    let mut window = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+
+    assert!(window.shows("Severe · Gale Warning"));
+    assert_eq!(window.server.asked.lock().len(), 0);
+
+    window.face.app_mut().frozen = Some(ts("2027-01-02T15:00:00Z"));
+    window.says(Message::Unfolds(false));
+
+    assert!(!window.shows("Gale Warning"));
+    assert_eq!(window.server.asked.lock().len(), 0);
+}
+
+#[test]
+fn warnings_in_two_time_zones_show_in_each_places_own_time() {
+    let warning = sample_warning(
+        "w-tz",
+        "Winter Storm Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "Heavy snow.",
+    );
+
+    let warsaw = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+
+    assert!(warsaw.shows("Until 19:00"), "{}", warsaw.reads());
+
+    let new_york = given_with_warnings(
+        fixtures::Weather {
+            zone: "America/New_York",
+            offset: -5 * 3600,
+            ..fixtures::Weather::default()
+        },
+        vec![warning],
+    );
+
+    assert!(new_york.shows("Until 13:00"), "{}", new_york.reads());
+}
+
+#[test]
+fn without_a_network_kept_warnings_stay_with_their_time_until_they_expire() {
+    let warning = sample_warning(
+        "w-offline",
+        "Coastal Flood Warning",
+        WarningSeverity::Severe,
+        ts("2027-01-02T12:00:00Z"),
+        ts("2027-01-02T18:00:00Z"),
+        "High water along the shore.",
+    );
+    let mut window = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+    let coords = Coords::new(56.4, -5.5).unwrap();
+
+    window.says(Message::Answered(coords, Err(Failure::NoNetwork)));
+
+    assert!(window.shows("Severe · Coastal Flood Warning"));
+    assert!(window.shows("Warnings from 14:00"), "{}", window.reads());
+}
+
+#[test]
+fn warnings_render_in_every_shipped_language_with_explicit_units_and_locale() {
+    for language in vde_words::Language::OFFERED {
+        vde_words::settle(Some(language));
+
+        let warning = sample_warning(
+            "w-lang",
+            "Gale Warning",
+            WarningSeverity::Severe,
+            ts("2027-01-02T12:00:00Z"),
+            ts("2027-01-02T18:00:00Z"),
+            "Gale winds expected.",
+        );
+        let mut window = given_with_warnings(fixtures::Weather::default(), vec![warning.clone()]);
+
+        window.face.app_mut().telling.dates = Dates::default();
+        window.face.app_mut().telling.units = Units::default();
+        window.says(Message::TogglesWarning("w-lang".to_owned()));
+
+        assert!(window.shows("Gale Warning"));
+        assert!(window.shows("Gale winds expected."));
+    }
+
+    vde_words::settle(None);
 }
