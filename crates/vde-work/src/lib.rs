@@ -101,6 +101,7 @@ pub use crate::{
     sharing::{Seen, Shared, SharedRegion, Sharing, ToShare},
     silent::{Closes, Silent},
     sought::{Sought, folded},
+    state::{keep as keep_the_state, place_of as place_of_the_state},
     system::{
         MOST_AT_ONCE, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target, Verb,
         is_a_service, is_needed, serve_system, system_does,

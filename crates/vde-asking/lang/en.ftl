@@ -30,10 +30,18 @@ flaw-header = The header “{ $name }” cannot be set.
 flaw-path = “{ $said }” is not a path, such as data.files[0].id.
 flaw-condition = “{ $said }” is not a condition, such as data.ready == true.
 flaw-pattern = “{ $said }” is not a regular expression.
-flaw-finder = Write a path, or a table with header, text or pattern.
+flaw-finder = Write a path, or a table with header, text, pattern or build.
 flaw-several-bodies = A request can have only one of form, multipart, json, text and raw.
 flaw-body-with-get = A GET request has no body.
 flaw-body-value = A date cannot be sent. Put it in quotes.
 flaw-file = Write {"{"}{ $name }{"}"} here, which stands for the file.
 flaw-missing = “{ $name }” is missing.
 flaw-value = “{ $name }” cannot have this value.
+
+sharex-not-read = This is not a ShareX uploader.
+sharex-not-for-pictures = This uploader is for text or links, not for images.
+sharex-no-address = This uploader has no request URL.
+sharex-sends-no-picture = This uploader does not send the image.
+sharex-function = { $field } uses “{ $said }”, which cannot be imported. Nothing was imported.
+sharex-body = A body of the kind “{ $said }” cannot be imported. Nothing was imported.
+sharex-data = The data of this uploader cannot be imported. Nothing was imported.

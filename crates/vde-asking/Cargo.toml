@@ -9,12 +9,13 @@ autotests = false
 doctest = false
 
 [dependencies]
+base64.workspace = true
 getrandom.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-toml.workspace = true
+toml = { workspace = true, features = ["display"] }
 vde-core.workspace = true
 vde-fetching.workspace = true
 vde-words.workspace = true

@@ -10,15 +10,20 @@ jiff.workspace = true
 parking_lot.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
+vde-asking.workspace = true
 vde-core.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
+vde-services.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
 vde-work.workspace = true
 wayland-client.workspace = true
 zbus.workspace = true
+
+[dev-dependencies]
+vde-services = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]
 vde-words-build.workspace = true

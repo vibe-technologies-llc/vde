@@ -12,6 +12,7 @@ qrcodegen.workspace = true
 rqrr.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+vde-asking.workspace = true
 vde-color.workspace = true
 vde-config.workspace = true
 vde-connections.workspace = true
@@ -27,6 +28,7 @@ vde-picture.workspace = true
 vde-printing.workspace = true
 vde-programs.workspace = true
 vde-scenery.workspace = true
+vde-services.workspace = true
 vde-status.workspace = true
 vde-start.workspace = true
 vde-taskbar.workspace = true
@@ -40,6 +42,7 @@ yescrypt.workspace = true
 evdev.workspace = true
 rustix.workspace = true
 vde-printing = { workspace = true, features = ["stand-in"] }
+vde-services = { workspace = true, features = ["stand-in"] }
 vde-status = { workspace = true, features = ["stand-in"] }
 vde-stream = { workspace = true, features = ["stand-ins"] }
 

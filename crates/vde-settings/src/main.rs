@@ -93,6 +93,7 @@ use crate::{
         start,
         system_security::{self, SystemSecurity},
         times::Moment,
+        uploaders::UploadersPage,
         window_rules::{self, WindowRules},
     },
     sheet::{Change, Fold, Group, Sheet, laid, laid_with_a_part},
@@ -140,6 +141,7 @@ pub struct SettingsApp {
     macros: MacrosPage,
     printers: Printers,
     phones: Phones,
+    uploaders: UploadersPage,
     mice: pointing::Mice,
     about: About,
     notifiers: Notifiers,
@@ -250,6 +252,7 @@ pub enum Message {
     Macros(macros::Asked),
     Printers(printers::Asked),
     Phones(phones::Asked),
+    Uploaders(vde_services::Asked),
     Mice(pointing::Asked),
     About(Box<About>),
     CopyAbout,
@@ -554,6 +557,7 @@ impl SettingsApp {
 
         self.printers.leave();
         self.phones.leave(desk);
+        self.uploaders.leave();
 
         if page != Page::Screens {
             self.screens.leave();
@@ -587,6 +591,7 @@ impl SettingsApp {
             Page::Appearance => self.look_at_what_is_shown(desk),
             Page::Panel | Page::Start => self.look_at_the_wallpaper(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
+            Page::Pictures => self.uploaders.look(&desk.post()),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
             _ => {}
         }
@@ -688,6 +693,7 @@ impl SettingsApp {
             Page::Printers => self.printers.goes_back(),
             Page::Phones => self.phones.goes_back(),
             Page::Defaults => self.defaults.goes_back(),
+            Page::Pictures => self.uploaders.goes_back(),
             _ => None,
         }
     }
@@ -1792,6 +1798,7 @@ impl App for SettingsApp {
 
             Message::Printers(asked) => self.printers.take(asked, desk),
             Message::Phones(asked) => self.phones.take(asked, desk),
+            Message::Uploaders(asked) => self.uploaders.take(asked, desk),
 
             Message::Mice(asked) => {
                 if let Some(change) = self.mice.take(asked, &self.settings, desk) {
@@ -2065,6 +2072,7 @@ fn done() -> Result<()> {
         macros: MacrosPage::of_this_computer(),
         printers: Printers::of_this_computer(),
         phones: Phones::of_this_computer(),
+        uploaders: UploadersPage::of_the_person(),
         mice: pointing::Mice::of_this_computer(),
         ..SettingsApp::default()
     })?)

@@ -8,7 +8,7 @@ use toml::{Spanned, Value as Toml};
 use vde_fetching::{Address, Method};
 
 use crate::{
-    Condition, Finder, Flaw, FlawKind, Found, Template, Trouble, Values, asker::is_nearby,
+    Condition, Finder, Flaw, FlawKind, Found, Template, Trouble, Value, Values, asker::is_nearby,
     template::is_a_name,
 };
 
@@ -44,6 +44,7 @@ pub struct WrittenFile {
 pub struct Scope {
     texts: BTreeSet<String>,
     files: BTreeSet<String>,
+    told_again: BTreeSet<String>,
 }
 
 pub type Fields = Vec<(String, Template)>;
@@ -94,7 +95,13 @@ impl Scope {
         Self {
             texts: owned(texts),
             files: owned(files),
+            told_again: BTreeSet::new(),
         }
+    }
+
+    pub fn telling_again(mut self, names: &[&str]) -> Self {
+        self.told_again = names.iter().map(|name| (*name).to_owned()).collect();
+        self
     }
 
     pub fn with<'a>(&self, more: impl IntoIterator<Item = &'a str>) -> Self {
@@ -190,7 +197,9 @@ impl Request {
             .iter()
             .map(|(name, finder)| {
                 if is_a_name(name) {
-                    Ok((name.clone(), Finder::read(finder)?))
+                    let finder = Finder::knowing(finder, &|name| scope.told_again.contains(name))?;
+
+                    Ok((name.clone(), finder))
                 } else {
                     Err(FlawKind::NoName { said: name.clone() }.at(finder))
                 }
@@ -230,6 +239,10 @@ impl Request {
                 Ok((name.clone(), found))
             })
             .collect()
+    }
+
+    pub fn value_of(&self, name: &str, answer: &Found, given: &Values) -> Option<Value> {
+        self.finds.get(name)?.finds_with(answer, given)
     }
 
     pub fn uses(&self, wanted: &str) -> bool {

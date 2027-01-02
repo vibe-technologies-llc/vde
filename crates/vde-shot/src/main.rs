@@ -33,6 +33,7 @@ mod straight;
 mod taker;
 mod things;
 mod tools;
+mod upload;
 mod waiting;
 mod words;
 
@@ -88,6 +89,7 @@ const FILMED: &str = "filmed";
 const TELL: &str = "--tell";
 const ON: &str = "--on";
 const WAIT: &str = "wait";
+const UPLOAD: &str = "upload";
 const STAYS: &str = "--stays";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +233,12 @@ fn done() -> Result<()> {
         return editor::run(path_said(said));
     }
 
+    if arguments.next_if(|said| said == UPLOAD).is_some() {
+        let said = arguments.next().ok_or(Error::NoFileNamed)?;
+
+        return upload::run(&path_said(said));
+    }
+
     if let Some(said) = arguments.next_if(|said| is_a_file(said)) {
         return editor::run(path_said(said));
     }
@@ -253,7 +261,10 @@ fn done() -> Result<()> {
         return keep(&pixels, How::AsUsual, &pictures, starter);
     }
 
-    let mut pictures_to_take = pictures.clone();
+    let mut pictures_to_take = Pictures {
+        uploads: !starter.is_told && upload::can_be_offered(&pictures),
+        ..pictures.clone()
+    };
     let mut seen = asked.seen;
     let mut is_a_film = asked.wish == Wish::AFilm;
     let is_a_colour = asked.wish == Wish::AColour;
@@ -573,10 +584,24 @@ fn keep(pixels: &Pixels, how: How, pictures: &Pictures, starter: Starter) -> Res
         return next.spawn().map(drop).map_err(not_kept);
     }
 
+    if how == How::Upload {
+        next.arg(UPLOAD)
+            .arg(&path)
+            .envs(vde_toolkit::said_to_a_new_program())
+            .stdin(Stdio::null());
+
+        if starter.waits_for_all {
+            return Err(not_kept(takes_the_place_of_this(&mut next)));
+        }
+
+        return next.spawn().map(drop).map_err(not_kept);
+    }
+
     let offer = Offer {
         is_copied,
         is_saved,
         is_told: pictures.is_told,
+        can_be_uploaded: pictures.is_told && upload::can_be_offered(pictures),
     };
 
     if !offer.is_copied && !offer.is_told {

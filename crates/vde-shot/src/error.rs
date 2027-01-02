@@ -36,6 +36,13 @@ pub enum Error {
     },
     #[error("the wait was stopped")]
     Stopped,
+    #[error("uploading is turned off")]
+    UploadIsOff,
+    #[error("nobody could be told of the upload")]
+    NobodyToTell {
+        #[source]
+        source: Box<zbus::Error>,
+    },
     #[error("nothing is filmed")]
     NotFilmed,
     #[error(transparent)]

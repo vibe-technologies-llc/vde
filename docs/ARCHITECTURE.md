@@ -2374,6 +2374,17 @@ are listed, and the conditions for ready and failed. A way without `look` gets i
 - **A link that is over is asked for again** (`Fetcher::lead_to`) as soon as the server refuses it, and after half an hour before a paused download goes on. What is there stays, if the file is still the same.
 - Rows with a provider have numbers from `Download::FIRST_WITH_A_PROVIDER` on and come last. Programs that use the RPC of aria2 see them once they are downloads.
 
+### Uploading screenshots
+
+An uploader (`~/.config/vde/uploaders`, `Uploader` in `vde-asking`) is one request that sends `{picture}` as part of a form or alone, or `{picture_base64}` inside a form or JSON, and says where the link, the thumbnail and the deletion link are in the answer.
+A link may be built from several values (`build`, `from`). It is off until turned on in the settings, and nothing of it is shown before.
+
+- **`vde-shot upload <picture>` is a process of its own**, begun by the tool, the editor and the notification once the picture is a file, so nothing is lost if the upload fails and no window waits for the network. It speaks
+  through one notification: the question, the share, then the link or the reason with Retry.
+- **The first upload to a server asks**, and is asked again if the file names another one (`agreed-uploads` in the state folder).
+- **A file of ShareX is brought over whole or not at all** (`sharex::brought`), with `{…}` or, up to version 13.7.1, `$…$`. A function we do not have is named. Keys in headers, arguments, the query, the data or a long random step
+  of the address become secrets before the text is shown.
+
 ## Containers
 
 `vde-holds` sees and steers containers, and knows no window. It is named for what a ship carries containers in, so that `vde-containers` stays free for the

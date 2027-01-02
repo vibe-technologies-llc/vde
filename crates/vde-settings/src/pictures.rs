@@ -1,3 +1,4 @@
+mod uploads;
 pub mod whole;
 
 use std::{

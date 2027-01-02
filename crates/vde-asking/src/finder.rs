@@ -1,9 +1,11 @@
-use std::{ops::Range, sync::Arc};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use regex::{Regex, RegexBuilder};
 use toml::{Spanned, Value as Written};
 
-use crate::{Flaw, FlawKind, Path, Value, asker::Found};
+use crate::{
+    Flaw, FlawKind, Path, Place, Template, Value, Values, asker::Found, template::percent_encoded,
+};
 
 const MOST_WAYS: usize = 8;
 const LONGEST_PATTERN: usize = 1024;
@@ -17,49 +19,50 @@ enum Way {
     Header(String),
     Text,
     Pattern(Arc<Regex>, usize),
+    Built(Arc<Built>),
+}
+
+#[derive(Debug)]
+struct Built {
+    template: Template,
+    from: BTreeMap<String, Finder>,
 }
 
 impl Finder {
     pub fn read(written: &Spanned<Written>) -> Result<Self, Flaw> {
-        Self::within(written.get_ref(), written.span())
+        Self::knowing(written, &|_| false)
     }
 
-    pub fn within(written: &Written, at: Range<usize>) -> Result<Self, Flaw> {
-        let ways = match written {
-            Written::Array(all) if (1..=MOST_WAYS).contains(&all.len()) => {
-                all.iter().map(way_in).collect::<Result<Vec<_>, _>>()
-            }
+    pub fn knowing(
+        written: &Spanned<Written>,
+        is_known: &dyn Fn(&str) -> bool,
+    ) -> Result<Self, Flaw> {
+        let at = written.span();
 
-            other => way_in(other).map(|way| vec![way]),
+        let ways = match written.get_ref() {
+            Written::Array(all) if (1..=MOST_WAYS).contains(&all.len()) => all
+                .iter()
+                .map(|way| way_in(way, &at, is_known))
+                .collect::<Result<Vec<_>, _>>(),
+
+            other => way_in(other, &at, is_known).map(|way| vec![way]),
         };
 
-        ways.map(Self).map_err(|kind| kind.within(at))
-    }
-
-    pub fn whole_text() -> Self {
-        Self(vec![Way::Text])
-    }
-
-    pub fn header(name: &str) -> Self {
-        Self(vec![Way::Header(name.to_owned())])
-    }
-
-    pub fn path(said: &str) -> Result<Self, FlawKind> {
-        Ok(Self(vec![Way::Path(Path::read(said)?)]))
-    }
-
-    pub fn pattern(said: &str, group: usize) -> Result<Self, FlawKind> {
-        Ok(Self(vec![pattern_in(said, group)?]))
+        ways.map(Self)
     }
 
     pub fn finds(&self, answer: &Found) -> Option<Value> {
-        self.0.iter().find_map(|way| way.finds(answer))
+        self.finds_with(answer, &Values::default())
+    }
+
+    pub fn finds_with(&self, answer: &Found, given: &Values) -> Option<Value> {
+        self.0.iter().find_map(|way| way.finds(answer, given))
     }
 
     pub fn finds_in(&self, answer: &Found, item: &serde_json::Value) -> Option<Value> {
         self.0.iter().find_map(|way| match way {
             Way::Path(path) => Value::found(path.one(item)?),
-            other => other.finds(answer),
+            other => other.finds(answer, &Values::default()),
         })
     }
 
@@ -80,8 +83,33 @@ impl Finder {
 }
 
 impl Way {
-    fn finds(&self, answer: &Found) -> Option<Value> {
+    fn finds(&self, answer: &Found, given: &Values) -> Option<Value> {
         match self {
+            Self::Built(built) => {
+                let found: Values = built
+                    .from
+                    .iter()
+                    .filter_map(|(name, finder)| Some((name.clone(), finder.finds(answer)?)))
+                    .collect();
+                let given: Values = given
+                    .iter()
+                    .filter(|(name, _)| built.template.names().any(|wanted| wanted == *name))
+                    .filter_map(|(name, value)| {
+                        let text = percent_encoded(&value.written()?);
+
+                        Some((name.to_owned(), Value::text(text)))
+                    })
+                    .collect();
+
+                let values = given.joined(&found);
+
+                built
+                    .template
+                    .filled(&values, Place::Plain)
+                    .ok()
+                    .map(Value::text)
+            }
+
             Self::Path(path) => Value::found(path.one(answer.json()?)?),
             Self::Header(name) => answer.header(name).map(Value::text),
 
@@ -100,7 +128,56 @@ impl Way {
     }
 }
 
-fn way_in(written: &Written) -> Result<Way, FlawKind> {
+fn way_in(
+    written: &Written,
+    at: &Range<usize>,
+    is_known: &dyn Fn(&str) -> bool,
+) -> Result<Way, Flaw> {
+    if let Written::Table(table) = written
+        && let Some(build) = table.get("build")
+    {
+        return built_in(table, build, at, is_known).map(|built| Way::Built(Arc::new(built)));
+    }
+
+    plain_way_in(written).map_err(|kind| kind.within(at.clone()))
+}
+
+fn built_in(
+    table: &toml::Table,
+    build: &Written,
+    at: &Range<usize>,
+    is_known: &dyn Fn(&str) -> bool,
+) -> Result<Built, Flaw> {
+    const PARTS: [&str; 2] = ["build", "from"];
+
+    let refused = || FlawKind::Finder.within(at.clone());
+    let build = build.as_str().ok_or_else(refused)?;
+
+    if table.keys().any(|name| !PARTS.contains(&name.as_str())) {
+        return Err(refused());
+    }
+
+    let from: BTreeMap<String, Finder> = match table.get("from") {
+        None => BTreeMap::new(),
+
+        Some(from) => from
+            .as_table()
+            .ok_or_else(refused)?
+            .iter()
+            .map(|(name, way)| {
+                let way = plain_way_in(way).map_err(|kind| kind.within(at.clone()))?;
+
+                Ok((name.clone(), Finder(vec![way])))
+            })
+            .collect::<Result<_, Flaw>>()?,
+    };
+    let template = Template::within(build, at.clone())?;
+
+    template.checked(&|name| from.contains_key(name) || is_known(name))?;
+    Ok(Built { template, from })
+}
+
+fn plain_way_in(written: &Written) -> Result<Way, FlawKind> {
     let text = |value: &Written| value.as_str().map(str::to_owned).ok_or(FlawKind::Finder);
 
     let Written::Table(table) = written else {

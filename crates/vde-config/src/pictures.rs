@@ -126,6 +126,11 @@ pub struct Pictures {
     pub last_part: Option<LastPart>,
     pub colour_format: ColourFormat,
     pub colour_sample: ColourSample,
+    #[serde(rename = "upload")]
+    pub uploads: bool,
+    pub uploader: Option<String>,
+    #[serde(rename = "copy-link")]
+    pub copies_the_link: bool,
 }
 
 impl ColourFormat {
@@ -233,6 +238,9 @@ impl Default for Pictures {
             last_part: None,
             colour_format: ColourFormat::default(),
             colour_sample: ColourSample::default(),
+            uploads: false,
+            uploader: None,
+            copies_the_link: true,
         }
     }
 }

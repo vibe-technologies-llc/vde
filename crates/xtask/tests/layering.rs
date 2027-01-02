@@ -567,9 +567,11 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-shot",
         &[
+            "vde-asking",
             "vde-core",
             "vde-picture",
             "vde-programs",
+            "vde-services",
             "vde-status",
             "vde-toolkit",
             "vde-words",
@@ -676,6 +678,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-settings",
         &[
+            "vde-asking",
             "vde-color",
             "vde-config",
             "vde-connections",
@@ -692,6 +695,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-printing",
             "vde-programs",
             "vde-scenery",
+            "vde-services",
             "vde-start",
             "vde-status",
             "vde-stream",

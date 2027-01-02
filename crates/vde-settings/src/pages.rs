@@ -40,6 +40,7 @@ pub mod sound_quality;
 pub mod start;
 pub mod system_security;
 pub mod times;
+pub mod uploaders;
 pub mod window_rules;
 mod windows;
 mod without_a_password;
@@ -126,6 +127,11 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp, page: Page, part: Option<Part>
         Page::WindowRules => {}
         Page::Animations => animations::fill(sheet, app),
         Page::Notifications => notifications::fill(sheet, app),
+
+        Page::Pictures if part.is_none() && app.uploaders.depth().is_some() => {
+            uploaders::fill_the_opened_one(sheet, &app.uploaders)
+        }
+
         Page::Pictures => pictures::fill(sheet, app, part),
         Page::Screens if part == Some(Part::NightLight) => night_light::fill(sheet, app),
         Page::Screens => screens::fill(sheet, app),
@@ -187,6 +193,7 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
         Page::Printers => Some(app.printers.depth()),
         Page::Phones => Some(app.phones.depth()),
         Page::Defaults => app.defaults.depth(),
+        Page::Pictures => app.uploaders.depth(),
         _ => None,
     }
 }
@@ -200,6 +207,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         Page::Macros => macros::head(app),
         Page::Printers => printers::head(&app.printers),
         Page::Phones => phones::head(&app.phones),
+        Page::Pictures => app.uploaders.head(),
         Page::Defaults => app.defaults.is_deeper().then(defaults::by_type_head),
         _ => None,
     };

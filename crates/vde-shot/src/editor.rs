@@ -33,7 +33,7 @@ use crate::{
     parts::{self, Choice, Word, list},
     steering,
     tools::{self, Keeps, Rack, Turn},
-    words,
+    upload, words,
 };
 
 const PICTURE: &str = "picture";
@@ -57,6 +57,8 @@ pub enum Message {
     CopyAsAWindow(Arc<[u8]>),
     Copied(Option<Arc<Error>>),
     Dropped(Arc<Error>),
+    Upload,
+    HandedOver(Option<Arc<Error>>),
     Save,
     SaveAs,
     Chosen(Arc<Result<Option<PathBuf>>>),
@@ -104,6 +106,7 @@ pub struct Editor {
     rack: Rack,
     keeps: Keeps,
     afterwards: Afterwards,
+    uploads: bool,
     looks: Rc<Cell<Option<Looks>>>,
     over: Option<At>,
     failed: Option<String>,
@@ -132,6 +135,7 @@ impl From<Act> for Message {
             Act::Copy => Self::Copy,
             Act::Save => Self::Save,
             Act::SaveAs => Self::SaveAs,
+            Act::Upload => Self::Upload,
             Act::Edit | Act::Usual => Self::Usual,
             Act::Leave => Self::Close,
         }
@@ -146,6 +150,7 @@ impl Editor {
             rack: Rack::of(pictures).with_the_crop(),
             keeps: tools::keeps_nothing,
             afterwards: pictures.afterwards,
+            uploads: pictures.uploads,
             looks: Rc::default(),
             over: None,
             failed: None,
@@ -294,6 +299,34 @@ impl Editor {
         });
     }
 
+    fn upload(&mut self, desk: &mut Desk<Message>) {
+        self.drawing.settle();
+
+        let Some(board) = self.drawing.board.as_ref().filter(|_| self.uploads) else {
+            return;
+        };
+        let flat = board.flat();
+        let post = desk.post();
+
+        self.copies += 1;
+
+        thread::spawn(move || match kept::for_a_program(&flat.pixels()) {
+            Ok(path) => {
+                let begun = upload::begins(&path);
+
+                post.send(Message::HandedOver(None));
+
+                if let Some(mut begun) = begun {
+                    let _ = begun.wait();
+                }
+            }
+
+            Err(error) => {
+                post.send(Message::HandedOver(Some(Arc::new(error))));
+            }
+        });
+    }
+
     fn closing(&self) -> Closing {
         if self.is_saving || self.copies > 0 {
             Closing::OnceDone
@@ -424,6 +457,7 @@ impl Editor {
     fn head_room(&self) -> HeadRoom {
         const ALWAYS: f32 = RAIL + 590.0;
         const DEEDS: f32 = 122.0;
+        const A_DEED: f32 = 34.0;
         const A_VALUE: f32 = 37.0;
         const WORDS_LEFT_OUT: f32 = 92.0;
         const ROOM_LEFT_OUT: f32 = 28.0;
@@ -435,7 +469,8 @@ impl Editor {
             _ => (1.0, 90.0),
         };
 
-        let in_words = ALWAYS + values * A_VALUE + (DEEDS + words) * self.grown;
+        let always = ALWAYS + if self.uploads { A_DEED } else { 0.0 };
+        let in_words = always + values * A_VALUE + (DEEDS + words) * self.grown;
         let in_signs = in_words - ROOM_LEFT_OUT - WORDS_LEFT_OUT * self.grown;
 
         if self.wide >= in_words {
@@ -595,6 +630,16 @@ impl Editor {
             )
         };
 
+        let uploads = self.uploads.then(|| {
+            Word::sign(
+                Icon::Upload,
+                16.0,
+                format!("{}\tCtrl+U", words::upload()),
+                ready(Message::Upload),
+            )
+            .element()
+        });
+
         [
             undo.element(),
             redo.element(),
@@ -603,6 +648,7 @@ impl Editor {
             save_as.element(),
         ]
         .into_iter()
+        .chain(uploads)
         .chain(save)
         .collect()
     }
@@ -615,7 +661,11 @@ impl Editor {
             means,
         };
 
-        vec![
+        let uploads = self
+            .uploads
+            .then(|| choice(Icon::Upload, words::upload(), "ctrl+u", Message::Upload));
+
+        [
             choice(Icon::Redo, common::redo(), "ctrl+shift+z", Message::Redo),
             choice(
                 Icon::SaveAs,
@@ -625,6 +675,9 @@ impl Editor {
             ),
             choice(Icon::Check, self.usual_told(), "enter", Message::Usual),
         ]
+        .into_iter()
+        .chain(uploads)
+        .collect()
     }
 
     fn usual_told(&self) -> &'static str {
@@ -899,8 +952,12 @@ impl App for Editor {
             )]
         });
 
+        let uploads = self
+            .uploads
+            .then(|| entry(Icon::Upload, words::upload(), "ctrl+u", Message::Upload));
+
         [
-            vec![
+            [
                 entry(Icon::Copy, common::copy(), "ctrl+c", Message::Copy),
                 entry(
                     Icon::SaveAs,
@@ -909,7 +966,10 @@ impl App for Editor {
                     Message::SaveAs,
                 ),
                 entry(Icon::Check, self.usual_told(), "enter", Message::Usual),
-            ],
+            ]
+            .into_iter()
+            .chain(uploads)
+            .collect(),
             vec![
                 entry(Icon::Undo, common::undo(), "ctrl+z", Message::Undo),
                 entry(Icon::Redo, common::redo(), "ctrl+shift+z", Message::Redo),
@@ -1024,6 +1084,21 @@ impl App for Editor {
             }
 
             Message::Dropped(error) => desk.say(error.to_string()),
+            Message::Upload => self.upload(desk),
+
+            Message::HandedOver(failed) => {
+                self.copies = self.copies.saturating_sub(1);
+
+                match failed {
+                    Some(error) => {
+                        self.closes_once_done = false;
+                        desk.say(error.to_string());
+                    }
+
+                    None => self.close_if_it_was_waiting(desk),
+                }
+            }
+
             Message::Save => self.save(desk),
 
             Message::SaveAs => {
@@ -1117,6 +1192,13 @@ impl App for Editor {
                 .on(Chord::new(Modifiers::NONE, Key::Escape)),
         ];
 
+        if self.uploads {
+            commands.push(
+                Command::new(Icon::Upload, words::upload(), Message::Upload)
+                    .on(control(Key::Letter('u'))),
+            );
+        }
+
         if self.drawing.has_chosen() {
             for key in [Key::Delete, Key::Backspace] {
                 commands.push(
@@ -1167,6 +1249,10 @@ impl App for Editor {
 
 pub fn run(path: PathBuf) -> Result<()> {
     let pictures = Settings::load().unwrap_or_default().pictures;
+    let pictures = Pictures {
+        uploads: upload::can_be_offered(&pictures),
+        ..pictures
+    };
 
     let editor = Editor::of(path, &pictures).kept_by(tools::remember);
 
