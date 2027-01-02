@@ -5,13 +5,16 @@ use std::{
 
 use vde_core::{Picture, Rgb};
 use vde_toolkit::{
-    Area, Button, Drawn, Element, Ground, Text, Tone, Wide,
+    Area, BarButton, Button, Drawn, Element, Ground, Leads, Menus, Room, Text, Tone, Wide,
     widgets::{Icon, Ink, Moving, Rect, Size, Tint},
 };
 
 use crate::app::Message;
 
 pub type View = Element<Message>;
+
+pub const AROUND_QUIET: f32 = 10.0;
+const BAR: f32 = 3.0;
 
 pub fn plain(text: impl Into<String>) -> View {
     Element::text(text)
@@ -32,15 +35,6 @@ pub fn small(text: impl Into<String>, tone: Tone) -> View {
 
 pub fn faint(text: impl Into<String>) -> View {
     small(text, Tone::Faint)
-}
-
-pub fn large(text: impl Into<String>) -> View {
-    Element::Text(Text {
-        text: text.into(),
-        size: Size::Large,
-        tone: Tone::Plain,
-        is_bold: true,
-    })
 }
 
 pub fn prose(text: impl Into<String>, size: Size, tone: Tone) -> View {
@@ -120,22 +114,16 @@ pub fn stacked(all: Vec<View>) -> View {
     Element::stacked(all)
 }
 
-pub fn card(key: impl Into<String>, rows: Vec<View>) -> View {
-    let mut parted = Vec::with_capacity(rows.len() * 2);
+pub fn in_two_lines(first: View, second: View, text_share: f32) -> View {
+    const FIRST: f32 = 18.0;
+    const SECOND: f32 = 16.0;
 
-    for (place, row) in rows.into_iter().enumerate() {
-        if place > 0 {
-            parted.push(line());
-        }
+    let grown = text_share.max(1.0);
 
-        parted.push(row);
-    }
-
-    Area {
-        ground: Ground::Card,
-        ..Area::of(key, stacked(parted))
-    }
-    .into()
+    stacked(vec![
+        first.as_tall(FIRST * grown),
+        second.as_tall(SECOND * grown),
+    ])
 }
 
 pub fn button(text: impl Into<String>, means: Option<Message>) -> View {
@@ -156,34 +144,88 @@ pub fn main_button(text: impl Into<String>, means: Option<Message>) -> View {
     })
 }
 
-pub fn signed_button(sign: Icon, text: impl Into<String>, means: Message, is_main: bool) -> View {
-    Element::Button(Button {
-        text: text.into(),
-        icon: Some(sign),
-        is_main,
+pub fn quiet(
+    key: impl Into<String>,
+    (sign, tone): (Icon, Tone),
+    text: &str,
+    means: Message,
+) -> View {
+    let of_the_words = if tone == Tone::Danger {
+        tone
+    } else {
+        Tone::Plain
+    };
+
+    quiet_with(
+        key,
+        vec![icon(sign, 16.0, tone), Element::toned(text, of_the_words)],
+        means,
+    )
+}
+
+pub fn quiet_words(key: impl Into<String>, text: &str, tone: Tone, means: Message) -> View {
+    quiet_with(key, vec![Element::toned(text, tone)], means)
+}
+
+fn quiet_with(key: impl Into<String>, parts: Vec<View>, means: Message) -> View {
+    const BETWEEN: u16 = 8;
+
+    Area {
+        wide: Wide::Snug,
+        around: (AROUND_QUIET, 0.0),
+        least: 28.0,
         means: Some(means),
+        ..Area::of(key, Element::apart(BETWEEN, parts))
+    }
+    .into()
+}
+
+pub fn opens_a_menu(sign: Icon, told: &str, menu: Menus<Message>) -> View {
+    Element::BarButton(BarButton {
+        icon: Some(sign),
+        swatch: None,
+        text: String::new(),
+        is_chosen: false,
+        is_main: false,
+        is_small: true,
+        leads: Leads::Nowhere,
+        means: None,
+        menu: Some(menu),
     })
+    .told(told)
+}
+
+pub fn small_sign(key: &str, sign: Icon, told: &str, means: Message) -> View {
+    const SIDE: f32 = 14.0;
+    const AROUND: f32 = 7.0;
+
+    Area {
+        wide: Wide::Snug,
+        around: (AROUND, 0.0),
+        least: SIDE + 2.0 * AROUND,
+        means: Some(means),
+        told: Some(told.to_owned()),
+        ..Area::of(key, icon(sign, SIDE, Tone::Faint))
+    }
+    .into()
+}
+
+pub fn spring() -> View {
+    Element::Filling(Rc::new(|_, _| ()))
 }
 
 pub fn sign_button(sign: Icon, told: impl Into<String>, means: Message) -> View {
     Element::icon(sign, Some(means)).told(told)
 }
 
-pub fn dangerous(key: impl Into<String>, sign: Icon, text: &str, means: Message) -> View {
-    let words = Element::row(vec![
-        icon(sign, 14.0, Tone::Danger),
-        Element::toned(text, Tone::Danger),
-    ]);
+pub fn beyond_the_edge(inner: View) -> View {
+    let room = Room {
+        before: -AROUND_QUIET,
+        after: -AROUND_QUIET,
+        ..Room::default()
+    };
 
-    Area {
-        ground: Ground::Button,
-        wide: Wide::Snug,
-        around: (11.0, 4.0),
-        least: 28.0,
-        means: Some(means),
-        ..Area::of(key, words)
-    }
-    .into()
+    Element::with_room(room, inner)
 }
 
 pub fn colour_of(tone: Tone, wear: &vde_toolkit::theme::Wear) -> Rgb {
@@ -232,22 +274,24 @@ pub fn pictured(picture: Option<&Picture>, instead: Icon, side: f32) -> View {
 pub fn name_with_a_mark(
     text: String,
     marked: Option<std::ops::Range<usize>>,
-    is_chosen: bool,
+    (tall, is_chosen): (f32, bool),
 ) -> View {
     Element::Drawn(Drawn {
         wide: None,
-        tall: 18.0,
+        tall,
         draw: Rc::new(move |rect, on| {
             let wear = *on.wear;
-            let behind = if is_chosen {
-                vde_toolkit::widgets::mixed(wear.ground, wear.accent, 0.2)
+            let (behind, colour) = if is_chosen {
+                (
+                    vde_toolkit::widgets::mixed(wear.ground, wear.accent, 0.2),
+                    wear.accent_ink,
+                )
             } else {
-                wear.raised
+                (wear.ground, wear.text)
             };
 
-            let ink = Ink::of(wear.text, behind);
-            let whole = on.measure.width_as(Size::Plain, false, &text);
-            let Some(marked) = marked.clone().filter(|_| whole <= rect.width) else {
+            let ink = Ink::of(colour, behind);
+            let Some(marked) = marked.clone() else {
                 on.left(rect, &text, ink);
                 return;
             };
@@ -283,14 +327,37 @@ pub fn name_with_a_mark(
     })
 }
 
+pub fn filled_bar(share: f32, tone: Tone) -> View {
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: BAR,
+        draw: Rc::new(move |rect, on| {
+            let (rest, ink) = (on.wear.lifted, colour_of(tone, on.wear));
+            let round = rect.height / 2.0;
+            let filled = Rect {
+                width: (rect.width * share).max(rect.height).min(rect.width),
+                ..rect
+            };
+
+            on.fill(rect, rest, round);
+
+            if share > 0.0 {
+                on.fill(filled, ink, round);
+            }
+        }),
+    })
+}
+
 pub fn running_bar(until: Instant, whole: Duration) -> View {
     Element::Drawn(Drawn {
         wide: None,
-        tall: 2.0,
+        tall: BAR,
         draw: Rc::new(move |rect, on| {
+            let rest = on.wear.lifted;
             let tint = Tint::solid(on.wear.accent);
             let from = until.checked_sub(whole).unwrap_or(until);
 
+            on.fill(rect, rest, rect.height / 2.0);
             on.moving(Moving::Drain {
                 rect,
                 tint,

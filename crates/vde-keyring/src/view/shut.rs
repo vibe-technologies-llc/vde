@@ -7,17 +7,15 @@ use vde_toolkit::{
 use vde_vault::Trouble;
 
 use crate::{
-    app::{Keyring, Message, PASSWORD, Unlocking, name_of},
+    app::{Keyring, Message, PASSWORD, Unlocking},
     parts::{
-        View, button, centred, fixed, gap, icon, needs_heed, padded, pictured, signed_button, small,
+        View, button, centred, fixed, gap, icon, needs_heed, pictured, small, spring, stacked,
     },
-    view::heeds,
     words,
 };
 
-const OWN_SIGN: f32 = 64.0;
-const SMALLER_OWN_SIGN: f32 = 56.0;
-const FIELD: f32 = 300.0;
+const OWN_SIGN: f32 = 44.0;
+const FIELD: f32 = 270.0;
 
 fn in_the_middle(all: Vec<View>) -> View {
     Element::row(
@@ -29,10 +27,12 @@ fn in_the_middle(all: Vec<View>) -> View {
 }
 
 fn page(parts: Vec<View>) -> View {
-    Element::column(
-        std::iter::once(Element::Spread)
+    const HIGHER_THAN_THE_MIDDLE: f32 = 40.0;
+
+    stacked(
+        std::iter::once(spring())
             .chain(parts)
-            .chain([Element::Spread])
+            .chain([spring(), gap(HIGHER_THAN_THE_MIDDLE)])
             .collect(),
     )
 }
@@ -72,9 +72,11 @@ pub fn not_verified() -> View {
 fn without_a_keeper(named: &'static str, about: &'static str) -> View {
     page(vec![
         sign(icon(Icon::Trouble, 40.0, Tone::Faint)),
+        gap(18.0),
         title(named),
+        gap(3.0),
         said(about),
-        gap(4.0),
+        gap(16.0),
         in_the_middle(vec![button(words::try_again(), Some(Message::TriesAgain))]),
     ])
 }
@@ -148,21 +150,24 @@ pub fn locked(app: &Keyring, has_a_former_password: bool) -> View {
 
     let mut all = vec![
         own_sign(app, OWN_SIGN),
-        gap(4.0),
+        gap(18.0),
         title(heading),
+        gap(3.0),
         said(about),
-        gap(4.0),
+        gap(16.0),
         in_the_middle(vec![fixed("password-field", FIELD, field)]),
+        gap(12.0),
         below,
     ];
 
     if has_a_former_password {
         all.extend([
-            gap(4.0),
+            gap(14.0),
             in_the_middle(vec![button(
                 words::start_a_new_keyring(),
                 Some(Message::BeginsAnew),
             )]),
+            gap(8.0),
             note(words::old_one_is_put_aside()),
         ]);
     }
@@ -170,55 +175,9 @@ pub fn locked(app: &Keyring, has_a_former_password: bool) -> View {
     page(all)
 }
 
-pub fn nothing_kept(app: &Keyring) -> View {
-    let state = if app.settings.locks_with_the_screen {
-        words::open_and_locks_with_the_screen()
-    } else {
-        words::open_now()
-    };
-
-    let mut ways = vec![signed_button(
-        Icon::Upload,
-        words::bring_back_a_copy_button(),
-        Message::AsksToBringBack,
-        false,
-    )];
-
-    ways.extend(app.others_that_keep().into_iter().map(|desktop| {
-        signed_button(
-            Icon::Key,
-            words::bring_over_from(name_of(desktop)),
-            Message::AsksToBringOver(desktop),
-            false,
-        )
-    }));
-
-    let middle = vec![
-        own_sign(app, SMALLER_OWN_SIGN),
-        gap(4.0),
-        title(words::nothing_kept_title()),
-        said(words::nothing_kept_about()),
-        gap(4.0),
-        in_the_middle(ways),
-        note(state),
-    ];
-    let heeds = heeds(app);
-
-    if heeds.is_empty() {
-        return page(middle);
-    }
-
-    Element::column(
-        heeds
-            .into_iter()
-            .chain([Element::Spread])
-            .chain(middle)
-            .chain([Element::Spread])
-            .collect(),
-    )
-}
-
 pub fn will_not_open(trouble: Trouble) -> View {
+    const AROUND_THE_STRIP: f32 = 16.0;
+
     let why = match trouble {
         Trouble::IsDamaged => words::will_not_open(),
         Trouble::IsOfANewerVersion => words::is_of_a_newer_version(),
@@ -233,17 +192,15 @@ pub fn will_not_open(trouble: Trouble) -> View {
         )),
     );
 
-    Element::column(vec![
-        padded("heed-around", (0.0, 0.0), 0.0, strip),
-        Element::Spread,
-        Element::row(vec![
-            Element::Spread,
-            icon(Icon::Key, 32.0, Tone::Faint),
-            Element::Spread,
-        ]),
-        gap(4.0),
+    stacked(vec![
+        Element::around(AROUND_THE_STRIP, AROUND_THE_STRIP, strip),
+        spring(),
+        sign(icon(Icon::Key, 32.0, Tone::Faint)),
+        gap(10.0),
         centred(words::nothing_to_show(), Size::Plain, Tone::Plain, true),
-        note(words::file_left_as_it_was()),
-        Element::Spread,
+        gap(1.0),
+        said(words::file_left_as_it_was()),
+        spring(),
+        gap(40.0),
     ])
 }

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use vde_core::Secret;
 use vde_toolkit::{
     Answer, Answered, Dialog, Drops, Element, Emblem, Menus, Password, Quick, SecretTyping,
-    Setting, Tone, Typing,
+    Setting, Text, Tone, Typing,
     widgets::{Icon, Size},
 };
 use vde_wallets::Wallet;
@@ -15,22 +15,29 @@ use crate::{
     },
     keeper::InTheWallet,
     looking::place_of,
-    parts::{View, button, main_button, prose},
+    parts::{View, button, gap, main_button, prose, stacked},
     words,
 };
 
 const WIDE: f32 = 460.0;
+const WIDE_WITH_ONE_FIELD: f32 = 420.0;
 const WIDE_OF_A_QUESTION: f32 = 440.0;
 
 fn dialog_of(title: &str, icon: Icon, view: Vec<View>) -> Dialog<Message> {
     Dialog {
         title: title.to_owned(),
         icon,
-        view: Element::column(view),
+        view: laid(view),
         wide: WIDE,
         tall: 0.0,
         closed: Message::ClosesTheDialog,
     }
+}
+
+fn laid(mut view: Vec<View>) -> View {
+    let answers = view.pop();
+
+    Element::column([stacked(view)].into_iter().chain(answers).collect())
 }
 
 fn question_of(
@@ -72,6 +79,14 @@ fn secret_field(
 }
 
 fn said(text: impl Into<String>) -> View {
+    Element::CloseProse(Text {
+        text: text.into(),
+        tone: Tone::Faint,
+        ..Text::default()
+    })
+}
+
+fn noted(text: impl Into<String>) -> View {
     prose(text, Size::Small, Tone::Faint)
 }
 
@@ -87,7 +102,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
     let asking = app.asking.as_ref()?;
 
     Some(match asking {
-        Asks::NewKeyring { name } => {
+        Asks::NewKeyring { name, .. } => {
             let can_be_made = !name.trim().is_empty();
             let field = Element::Typing(Typing {
                 key: NEW_RING.to_owned(),
@@ -101,12 +116,13 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                 entered: Some(Message::MakesTheRing),
             });
 
-            dialog_of(
+            let asked = dialog_of(
                 words::new_keyring(),
                 Icon::Key,
                 vec![
                     field,
-                    said(words::new_keyring_about()),
+                    gap(7.0),
+                    noted(words::new_keyring_about()),
                     Element::answers(vec![
                         cancel(),
                         main_button(
@@ -115,7 +131,12 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                         ),
                     ]),
                 ],
-            )
+            );
+
+            Dialog {
+                wide: WIDE_WITH_ONE_FIELD,
+                ..asked
+            }
         }
 
         Asks::RemoveKeyring { ring } => {
@@ -153,6 +174,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             let can_be_saved = !first.is_empty() && !second.is_empty() && !do_differ;
             let mut all = vec![
                 said(words::save_a_copy_about()),
+                gap(12.0),
                 secret_field(
                     app,
                     (COPY_PASSWORD, words::copy_password()),
@@ -161,6 +183,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                     Message::TypedTheFirst,
                     Some(Message::SavesTheCopy),
                 ),
+                gap(8.0),
                 secret_field(
                     app,
                     (COPY_PASSWORD_AGAIN, words::once_more()),
@@ -172,6 +195,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             ];
 
             if *do_differ {
+                all.push(gap(8.0));
                 all.push(Element::went_wrong(words::the_passwords_differ()));
             }
 
@@ -200,6 +224,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             let can_be_brought = !password.is_empty() && is_typed && !is_working;
             let mut all = vec![
                 said(words::bring_back_about(file)),
+                gap(12.0),
                 secret_field(
                     app,
                     (COPY_PASSWORD, words::copy_password()),
@@ -211,6 +236,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             ];
 
             if let Some(login) = login {
+                all.push(gap(8.0));
                 all.push(secret_field(
                     app,
                     (LOGIN_PASSWORD, words::login_password()),
@@ -219,10 +245,12 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                     Message::TypedTheLoginPassword,
                     Some(Message::BringsTheCopyBack),
                 ));
-                all.push(said(words::bring_back_over_about()));
+                all.push(gap(7.0));
+                all.push(noted(words::bring_back_over_about()));
             }
 
             if let Some(problem) = problem {
+                all.push(gap(8.0));
                 all.push(Element::went_wrong(problem.to_string()));
             }
 
@@ -282,7 +310,11 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                 }
             };
 
-            dialog_of(&words::bring_over_from(name_of(wallet.of)), Icon::Key, all)
+            dialog_of(
+                &words::bring_over_from(name_of(wallet.of)),
+                Icon::Fetch,
+                all,
+            )
         }
     })
 }
@@ -304,6 +336,7 @@ fn asks_for_the_wallet(
         let menu = app.wallets_menu(wallet);
         let drops: Menus<Message> = Rc::new(move || menu.clone());
 
+        all.push(gap(8.0));
         all.push(Element::setting(
             words::wallet(),
             "",
@@ -316,6 +349,7 @@ fn asks_for_the_wallet(
     }
 
     if !wallet.is_open_to_all {
+        all.push(gap(12.0));
         all.push(secret_field(
             app,
             (COPY_PASSWORD, words::password()),
@@ -327,6 +361,7 @@ fn asks_for_the_wallet(
     }
 
     if let BroughtOver::Refused(why) = stage {
+        all.push(gap(8.0));
         all.push(Element::went_wrong(why.to_string()));
     }
 
@@ -342,22 +377,23 @@ fn asks_for_the_wallet(
 
 fn what_was_found(app: &Keyring, InTheWallet { many, missing }: InTheWallet) -> Vec<View> {
     let there = many - missing;
-    let mut all = vec![prose(
-        words::found_in_the_wallet(many as u64),
-        Size::Plain,
-        Tone::Plain,
-    )];
+    let first = if missing > 0 {
+        words::would_come_over(missing as u64)
+    } else {
+        words::found_in_the_wallet(many as u64)
+    };
+    let mut all = vec![prose(first, Size::Plain, Tone::Plain)];
+
+    if there > 0 || missing > 0 && app.listed.asks {
+        all.push(gap(10.0));
+    }
 
     if there > 0 {
         all.push(said(words::there_already(there as u64)));
     }
 
-    if missing > 0 {
-        all.push(said(words::would_come_over(missing as u64)));
-
-        if app.listed.asks {
-            all.push(said(words::asked_when_a_program_reads_them()));
-        }
+    if missing > 0 && app.listed.asks {
+        all.push(said(words::asked_when_a_program_reads_them()));
     }
 
     all.push(Element::answers(if missing > 0 {

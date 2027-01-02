@@ -1,6 +1,8 @@
 use std::{
+    collections::HashSet,
     io,
     path::PathBuf,
+    rc::Rc,
     thread,
     time::{Duration, Instant},
 };
@@ -11,9 +13,10 @@ use vde_dates::Dates;
 use vde_programs::Dress;
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Command, Desk, Dialog, Element, Heeded, Input, Keys, Post,
-    Resting, Stepping, TitleButton, Tone, Visited,
+    Resting, Stepping, Visited,
     config::{self, Settings},
     own_name,
+    soft_graph::Kept,
     theme::Appearance,
     widgets::{Entry, Icon, Measure, Rect},
 };
@@ -28,7 +31,8 @@ use crate::{
     error::{NotBroughtBack, NotBroughtOver, Refusal},
     keeper::{Answer, Courier, Door, Errand, Hands, InTheWallet, Purpose},
     looking::{Face, Faces, Looker, place_of, program_at},
-    model::{self, NOBODY},
+    menus::{self, MenusOfItems, entry, keyed, leads_on, ticked},
+    model::{self, Group, Held, NOBODY, Order},
     times::Times,
     words,
 };
@@ -45,6 +49,9 @@ pub const NEW_RING: &str = "new-ring";
 pub const COPY_PASSWORD: &str = "copy-password";
 pub const COPY_PASSWORD_AGAIN: &str = "copy-password-again";
 pub const LOGIN_PASSWORD: &str = "login-password";
+pub const ROW: &str = "row:";
+pub const GROUP: &str = "group:";
+const FIRST_BUTTON: &str = "copy:";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
@@ -69,11 +76,13 @@ pub enum Unlocking {
     CannotCheck,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Page {
+    #[default]
+    All,
+    Lately,
     Program(String),
     Ring(String),
-    Lately,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +111,7 @@ pub enum BroughtOver {
 pub enum Asks {
     NewKeyring {
         name: String,
+        takes: Vec<Place>,
     },
     RemoveKeyring {
         ring: String,
@@ -139,6 +149,20 @@ pub struct Removal {
     pub until: Instant,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IntoANewRing {
+    label: String,
+    places: Vec<Place>,
+    known: HashSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Locks {
+    pub at: Instant,
+    pub after: Duration,
+    told: u64,
+}
+
 #[derive(Clone, Debug)]
 pub enum Message {
     AskedAgain(AskedAgain),
@@ -150,8 +174,13 @@ pub enum Message {
     Steps(Stepping),
     Searched(String),
     Pressed(Place),
-    Unfolds(Place),
-    Folds,
+    IsAskedAbout(Place),
+    Opens(Place),
+    Finds(Place),
+    GoesInto(Place),
+    GoesBack,
+    FoldsAGroup(String),
+    Sorts(Order),
     Shows(Place),
     Copies(Place),
     ClearsTheClipboard,
@@ -170,13 +199,14 @@ pub enum Message {
     OffersToMove(Vec<Place>),
     Rules(String, Rule),
     Filters(bool),
+    FiltersByProgram(Option<String>),
+    ShowsWhatItAsked(String),
     LocksNow,
     LocksWithTheScreen(bool),
-    OffersRestTimes,
     LocksAfter(u32),
     AsksBeforeReading(bool),
     TakesTheHeed,
-    AsksForARing,
+    AsksForARing(Vec<Place>),
     NamedTheNewRing(String),
     MakesTheRing,
     RenamesTheRing(String),
@@ -212,6 +242,7 @@ pub enum Message {
     FindsChosen,
     CopiesChosen,
     ShowsChosen,
+    GoesIntoChosen,
     RenamesChosen,
     RemovesChosen,
     Nothing,
@@ -223,11 +254,15 @@ pub struct Keyring {
     pub unlocking: Unlocking,
     pub password: Secret,
     pub recipe: Option<Recipe>,
-    pub listed: Listed,
-    pub page: Option<Page>,
+    pub listed: Rc<Listed>,
+    pub page: Page,
     visited: Visited<Page>,
     pub query: String,
-    pub open: Option<Place>,
+    pub is_finding: bool,
+    pub is_deep: bool,
+    pub order: Order,
+    folded: HashSet<String>,
+    pub lately_of: Option<String>,
     pub cursor: Option<Place>,
     pub chosen: Vec<Place>,
     pub shown: Option<(Place, Bytes)>,
@@ -236,12 +271,16 @@ pub struct Keyring {
     pub asking: Option<Asks>,
     pub wallets: Vec<Wallet>,
     pub clipboard_until: Option<Instant>,
+    pub copied: Option<Place>,
+    pub locks: Option<Locks>,
+    pub curve: Kept,
+    pub curve_of_all: Kept,
     pub removal: Option<Removal>,
     pub gone: Vec<Place>,
     pub shows_only_the_refused: bool,
     pub shows_what_is_typed: bool,
     pub settings: config::Keyring,
-    pub faces: Faces,
+    pub faces: Rc<Faces>,
     pub small_icon: Option<Picture>,
     pub large_icon: Option<Picture>,
     pub times: Times,
@@ -251,6 +290,8 @@ pub struct Keyring {
     held: Modifiers,
     dress: Dress,
     asked_for_faces: Vec<String>,
+    into_a_new_ring: Option<IntoANewRing>,
+    is_out_of_sight: bool,
     to_be_served: Option<Option<Alone>>,
     courier: Option<Courier>,
     looker: Option<Looker>,
@@ -270,6 +311,33 @@ impl SettingsChange {
             Self::LocksWithTheScreen(locks) => keyring.locks_with_the_screen = locks,
             Self::LocksAfter(minutes) => keyring.locks_after = minutes,
         }
+    }
+}
+
+impl Locks {
+    fn within(seconds: u64, of: u64, now: Instant) -> Option<Self> {
+        let at = now.checked_add(Duration::from_secs(seconds))?;
+
+        Some(Self {
+            at,
+            after: Duration::from_secs(of),
+            told: minutes_left(at, now),
+        })
+    }
+
+    pub const fn minutes(&self) -> u64 {
+        self.told
+    }
+
+    pub fn share(&self) -> f32 {
+        let minutes = self.after.as_secs_f32() / 60.0;
+
+        (self.told as f32 / minutes.max(1.0)).clamp(0.0, 1.0)
+    }
+
+    fn turns_at(&self) -> Option<Instant> {
+        self.at
+            .checked_sub(Duration::from_secs(60 * self.told.saturating_sub(1)))
     }
 }
 
@@ -308,33 +376,12 @@ impl Keyring {
         self.post = Some(post.clone());
     }
 
-    pub fn page(&self) -> Page {
-        self.page
-            .clone()
-            .or_else(|| {
-                model::programs(&self.listed, &self.gone)
-                    .into_iter()
-                    .next()
-                    .map(|program| Page::Program(program.id))
-            })
-            .unwrap_or_else(|| Page::Ring(self.usual_ring()))
-    }
-
-    pub fn is_searching(&self) -> bool {
+    pub const fn is_searching(&self) -> bool {
         !self.query.is_empty()
     }
 
-    pub fn is_empty(&self) -> bool {
-        model::everything(&self.listed, &self.gone).next().is_none()
-            && self.listed.lately.is_empty()
-            && self.listed.rules.is_empty()
-            && self.listed.own.is_empty()
-            && self.removal.is_none()
-            && self
-                .listed
-                .rings
-                .iter()
-                .all(|ring| ring.id == USUAL || ring.id == PASSING)
+    pub fn has_nothing(&self) -> bool {
+        model::everything(&self.listed, &self.gone).next().is_none() && self.removal.is_none()
     }
 
     pub fn usual_ring(&self) -> String {
@@ -346,71 +393,115 @@ impl Keyring {
     }
 
     pub fn called_ring(&self, id: &str) -> String {
-        let label = self
-            .listed
-            .rings
-            .iter()
-            .find(|ring| ring.id == id)
-            .map(|ring| ring.label.as_str())
-            .unwrap_or_default();
+        menus::called_ring(&self.listed, id)
+    }
 
-        match id {
-            PASSING => words::until_you_log_out().to_owned(),
-            _ if !label.is_empty() => label.to_owned(),
-            USUAL => words::login().to_owned(),
-            other => other.to_owned(),
+    pub fn groups(&self) -> Vec<Group> {
+        let (listed, gone, order) = (&self.listed, &self.gone, self.order);
+
+        if self.is_searching() {
+            return model::by_program(listed, gone, order, |held| {
+                model::is_found(held, &self.query, |program| self.faces.called(program))
+            });
+        }
+
+        match &self.page {
+            Page::All => model::by_program(listed, gone, order, |_| true),
+            Page::Program(program) => model::of_a_program(listed, gone, order, program),
+            Page::Ring(_) | Page::Lately => Vec::new(),
         }
     }
 
-    pub fn found(&self) -> Vec<model::Held<'_>> {
-        model::found(&self.listed, &self.gone, &self.query, |program| {
-            self.faces.called(program)
-        })
+    pub fn is_folded(&self, group: &str) -> bool {
+        self.folded.contains(group)
     }
 
     pub fn rows(&self) -> Vec<Place> {
-        let held = if self.is_searching() {
-            self.found()
-        } else {
-            match self.page() {
-                Page::Program(program) => {
-                    let mut all = model::kept_by(&self.listed, &self.gone, &program);
-
-                    all.extend(model::allowed_to(&self.listed, &self.gone, &program));
-                    all
-                }
-
-                Page::Ring(_) | Page::Lately => Vec::new(),
-            }
-        };
-
-        held.into_iter().map(model::Held::place).collect()
+        self.rows_of(&self.groups())
     }
 
-    pub fn entry_in_hand(&self) -> Option<Place> {
-        let rows = self.rows();
+    fn rows_of(&self, groups: &[Group]) -> Vec<Place> {
+        groups
+            .iter()
+            .filter(|group| !self.is_folded(&group.key))
+            .flat_map(|group| &group.rows)
+            .filter_map(|at| at.held(&self.listed))
+            .map(Held::place)
+            .collect()
+    }
 
-        [&self.cursor, &self.open]
-            .into_iter()
-            .flatten()
-            .find(|place| rows.contains(place))
-            .cloned()
+    pub fn in_hand_among(&self, groups: &[Group]) -> Option<Place> {
+        let all = || {
+            groups
+                .iter()
+                .flat_map(|group| &group.rows)
+                .filter_map(|at| at.held(&self.listed))
+        };
+        let first_seen = || {
+            groups
+                .iter()
+                .filter(|group| !self.is_folded(&group.key))
+                .flat_map(|group| &group.rows)
+                .find_map(|at| at.held(&self.listed))
+                .map(Held::place)
+        };
+
+        self.cursor
+            .clone()
+            .filter(|cursor| all().any(|held| held.is_at(cursor)))
+            .or_else(first_seen)
+    }
+
+    pub fn in_hand(&self) -> Option<Place> {
+        self.in_hand_among(&self.groups())
+    }
+
+    pub fn has_a_pane(&self) -> bool {
+        crate::view::has_a_pane(self.width, self.text_share)
+    }
+
+    fn whose_details_are_seen(&self) -> Option<Place> {
+        let is_seen = self.stage == Stage::Open
+            && self.chosen.is_empty()
+            && (self.has_a_pane() || self.is_deep);
+
+        is_seen.then(|| self.in_hand()).flatten()
+    }
+
+    fn keeps_only_what_is_seen(&mut self) {
+        let is_held = self.shown.is_some()
+            || self.editing.is_some()
+            || matches!(self.awaited, Some((_, Purpose::Show)));
+
+        if !is_held {
+            return;
+        }
+
+        let seen = self.whose_details_are_seen();
+
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|(shown, _)| Some(shown) != seen.as_ref())
+        {
+            self.shown = None;
+        }
+
+        if matches!(&self.awaited, Some((place, Purpose::Show)) if Some(place) != seen.as_ref()) {
+            self.awaited = None;
+        }
+
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| Some(editing.place()) != seen.as_ref())
+        {
+            self.editing = None;
+        }
     }
 
     pub fn rings_to_move_to(&self, places: &[Place]) -> Vec<String> {
-        let is_passing = |ring: &str| ring == PASSING;
-
-        self.listed
-            .rings
-            .iter()
-            .map(|ring| ring.id.clone())
-            .filter(|ring| {
-                places
-                    .iter()
-                    .all(|place| is_passing(&place.ring) == is_passing(ring))
-                    && places.iter().any(|place| place.ring != *ring)
-            })
-            .collect()
+        menus::rings_to_move_to(&self.listed, places)
     }
 
     fn sends(&mut self, errand: Errand) {
@@ -519,6 +610,7 @@ impl Keyring {
             .into_iter()
             .map(|program| program.id)
             .chain(self.listed.own.iter().cloned())
+            .chain(self.listed.asking.iter().cloned())
             .filter(|program| {
                 !NOBODY.contains(&program.as_str())
                     && !self.faces.knows(program)
@@ -551,13 +643,6 @@ impl Keyring {
     fn takes_up(&mut self, place: Option<Place>) {
         if self.cursor != place {
             self.forgets_what_is_shown();
-        }
-
-        if self
-            .editing
-            .as_ref()
-            .is_some_and(|editing| Some(editing.place()) != place.as_ref())
-        {
             self.editing = None;
         }
 
@@ -565,102 +650,131 @@ impl Keyring {
     }
 
     fn goes(&mut self, page: Page) {
-        let before = self.page();
+        if self.page != page {
+            let before = self.page.clone();
 
-        if before != page {
             self.visited.leaves(before);
         }
 
         self.turns_to(page);
     }
 
-    fn steps_by_the_mouse(&mut self, stepping: Stepping) {
+    fn steps_by_the_mouse(&mut self, stepping: Stepping, desk: &mut Desk<Message>) {
+        if stepping == Stepping::Back && self.is_deep && !self.has_a_pane() {
+            self.goes_back_to_the_list(desk);
+            return;
+        }
+
         let programs = model::programs(&self.listed, &self.gone);
         let is_there = |page: &Page| match page {
             Page::Ring(ring) => self.listed.rings.iter().any(|known| known.id == *ring),
             Page::Program(program) => programs.iter().any(|known| known.id == *program),
-            Page::Lately => true,
+            Page::All | Page::Lately => true,
         };
 
-        if let Some(page) = self.visited.steps(stepping, self.page(), is_there) {
+        if let Some(page) = self.visited.steps(stepping, self.page.clone(), is_there) {
             self.turns_to(page);
         }
     }
 
     fn turns_to(&mut self, page: Page) {
-        self.page = Some(page);
+        self.page = page;
         self.query.clear();
-        self.open = None;
+        self.is_finding = false;
+        self.is_deep = false;
         self.chosen.clear();
         self.takes_up(None);
         self.editing = None;
     }
 
-    fn folds(&mut self) {
-        self.open = None;
-        self.editing = None;
-        self.forgets_what_is_shown();
+    fn goes_into(&mut self, place: Place, desk: &mut Desk<Message>) {
+        self.chosen.clear();
+        self.is_deep = true;
+        desk.give_the_keys_to_an_area(first_button_key(&place));
+        self.takes_up(Some(place));
     }
 
-    fn unfolds(&mut self, place: Place) {
-        if self.is_searching() {
-            let program = model::held(&self.listed, &place).map(|held| held.item.by.clone());
+    fn goes_back_to_the_list(&mut self, desk: &mut Desk<Message>) {
+        self.is_deep = false;
+        self.editing = None;
+        self.forgets_what_is_shown();
 
-            if let Some(program) = program {
-                self.goes(Page::Program(program));
-            }
-        } else if !self.rows().contains(&place) {
-            let program = model::held(&self.listed, &place).map(|held| held.item.by.clone());
-
-            if let Some(program) = program {
-                self.goes(Page::Program(program));
-            }
-        } else if self.page.is_none() {
-            self.page = Some(self.page());
+        if let Some(place) = self.in_hand() {
+            desk.give_the_keys_to_an_area(row_key(&place));
         }
+    }
 
-        self.takes_up(Some(place.clone()));
-        self.open = Some(place);
+    fn opens(&mut self, place: Place, desk: &mut Desk<Message>) {
+        self.chosen.clear();
+        self.is_deep = true;
+        desk.give_the_keys_to_an_area(row_key(&place));
+        self.takes_up(Some(place));
+    }
+
+    fn settles_on(&mut self, chosen: Vec<Place>) {
+        match <[Place; 1]>::try_from(chosen) {
+            Ok([only]) => {
+                self.chosen.clear();
+                self.takes_up(Some(only));
+            }
+
+            Err(chosen) => {
+                if !chosen.is_empty() {
+                    self.forgets_what_is_shown();
+                    self.editing = None;
+                    self.is_deep = false;
+                }
+
+                self.chosen = chosen;
+            }
+        }
     }
 
     fn picks(&mut self, place: Place, desk: &mut Desk<Message>) {
-        let rows = self.rows();
-
         if self.held.has(Modifiers::CONTROL) {
-            if let Some(at) = self.chosen.iter().position(|chosen| *chosen == place) {
-                self.chosen.remove(at);
+            let mut chosen = if self.chosen.is_empty() {
+                self.in_hand().into_iter().collect()
             } else {
-                if self.chosen.is_empty()
-                    && let Some(before) = self.entry_in_hand().filter(|before| *before != place)
-                {
-                    self.chosen.push(before);
-                }
+                self.chosen.clone()
+            };
 
-                self.chosen.push(place.clone());
+            if let Some(at) = chosen.iter().position(|chosen| *chosen == place) {
+                if chosen.len() > 1 {
+                    chosen.remove(at);
+                }
+            } else {
+                chosen.push(place);
             }
 
-            self.open = None;
-            self.takes_up(Some(place));
+            self.settles_on(chosen);
         } else if self.held.has(Modifiers::SHIFT) {
-            let from = self.entry_in_hand().unwrap_or_else(|| place.clone());
+            let rows = self.rows();
+            let from = self.in_hand().unwrap_or_else(|| place.clone());
             let at = |place: &Place| rows.iter().position(|row| row == place).unwrap_or(0);
 
             let (one, other) = (at(&from), at(&place));
 
-            self.chosen = rows
+            let between = rows
                 .get(one.min(other)..=one.max(other))
                 .unwrap_or_default()
                 .to_vec();
-            self.open = None;
-            self.forgets_what_is_shown();
-        } else if !self.chosen.is_empty() {
+
+            self.settles_on(between);
+        } else {
+            self.opens(place, desk);
+        }
+    }
+
+    fn is_asked_about(&mut self, place: Place) {
+        if !self.chosen.contains(&place) {
             self.chosen.clear();
             self.takes_up(Some(place));
-        } else if self.open.as_ref() == Some(&place) {
-            self.folds();
-        } else {
-            desk.give_the_keys_to_an_area(row_key(&place));
-            self.unfolds(place);
+        }
+    }
+
+    fn folds_a_group(&mut self, group: String) {
+        if !self.folded.remove(&group) {
+            self.folded.insert(group);
         }
     }
 
@@ -679,10 +793,9 @@ impl Keyring {
             return;
         }
 
-        if self.open.as_ref() != Some(&place) {
-            self.unfolds(place.clone());
-        }
-
+        self.chosen.clear();
+        self.is_deep = true;
+        self.takes_up(Some(place.clone()));
         self.reveals(place, Purpose::Show);
     }
 
@@ -704,6 +817,7 @@ impl Keyring {
                 let until = Instant::now() + CLIPBOARD_KEEPS;
 
                 desk.copy_a_secret(Secret::of(text));
+                self.copied = Some(place);
                 self.clipboard_until = Some(until);
                 self.follows_the_clock(until);
             }
@@ -711,6 +825,8 @@ impl Keyring {
     }
 
     fn takes_back_the_clipboard(&mut self, desk: &mut Desk<Message>) {
+        self.copied = None;
+
         if self.clipboard_until.take().is_some() {
             desk.take_back_the_secret();
         }
@@ -727,17 +843,22 @@ impl Keyring {
 
         self.carries_out_the_removal();
 
-        for place in &places {
-            if self.open.as_ref() == Some(place) {
-                self.folds();
-            }
+        let in_hand = self.in_hand();
+        let next = self
+            .rows()
+            .into_iter()
+            .skip_while(|row| Some(row) != in_hand.as_ref())
+            .find(|row| !places.contains(row));
 
-            if self.cursor.as_ref() == Some(place) {
-                self.takes_up(None);
-            }
-        }
-
+        self.takes_up(
+            if in_hand.as_ref().is_some_and(|hand| places.contains(hand)) {
+                next
+            } else {
+                in_hand
+            },
+        );
         self.chosen.clear();
+        self.is_deep = false;
         self.gone.extend(places.iter().cloned());
         self.removal = Some(Removal {
             places,
@@ -782,9 +903,12 @@ impl Keyring {
     fn forgets_the_contents(&mut self, desk: &mut Desk<Message>) {
         self.takes_back_the_clipboard(desk);
         self.forgets_what_is_shown();
-        self.listed = Listed::default();
+        self.listed = Rc::default();
+        self.locks = None;
+        self.into_a_new_ring = None;
         self.query.clear();
-        self.open = None;
+        self.is_finding = false;
+        self.is_deep = false;
         self.cursor = None;
         self.chosen.clear();
         self.awaited = None;
@@ -834,8 +958,12 @@ impl Keyring {
             .filter(|place| is_waiting_for(place))
             .cloned()
             .collect();
-        self.listed = listed;
+        self.locks = listed
+            .locks_within
+            .and_then(|within| Locks::within(within.seconds, within.of, Instant::now()));
+        self.listed = Rc::new(listed);
         self.stage = Stage::Open;
+        self.moves_into_the_new_ring();
 
         if self
             .removal
@@ -847,15 +975,14 @@ impl Keyring {
 
         let is_there = |listed: &Listed, place: &Place| model::held(listed, place).is_some();
 
-        self.chosen.retain(|place| is_there(&self.listed, place));
+        let chosen = self
+            .chosen
+            .iter()
+            .filter(|place| is_there(&self.listed, place))
+            .cloned()
+            .collect();
 
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|open| !is_there(&self.listed, open))
-        {
-            self.folds();
-        }
+        self.settles_on(chosen);
 
         if self
             .cursor
@@ -873,23 +1000,59 @@ impl Keyring {
             self.editing = None;
         }
 
-        match &self.page {
-            Some(Page::Ring(ring)) if !self.listed.rings.iter().any(|known| known.id == *ring) => {
-                self.page = None;
-            }
+        let is_still_there = match &self.page {
+            Page::Ring(ring) => self.listed.rings.iter().any(|known| known.id == *ring),
+            Page::Program(program) => model::programs(&self.listed, &[])
+                .iter()
+                .any(|known| known.id == *program),
+            Page::All | Page::Lately => true,
+        };
 
-            Some(Page::Program(program))
-                if !model::programs(&self.listed, &[])
-                    .iter()
-                    .any(|known| known.id == *program) =>
-            {
-                self.page = None;
-            }
-
-            _ => {}
+        if !is_still_there {
+            self.page = Page::All;
         }
 
         self.looks_up_the_programs();
+    }
+
+    fn moves_into_the_new_ring(&mut self) {
+        let Some(waiting) = &self.into_a_new_ring else {
+            return;
+        };
+        let made = self
+            .listed
+            .rings
+            .iter()
+            .find(|ring| ring.label == waiting.label && !waiting.known.contains(&ring.id))
+            .map(|ring| ring.id.clone());
+
+        if let (Some(ring), Some(waiting)) = (made, self.into_a_new_ring.take()) {
+            self.moves(waiting.places, &ring);
+        }
+    }
+
+    fn moves(&mut self, places: Vec<Place>, ring: &str) {
+        let requests = places
+            .into_iter()
+            .filter(|place| place.ring != ring)
+            .map(|place| Request::Changes {
+                place,
+                change: Change::MovesTo(ring.to_owned()),
+            })
+            .collect();
+
+        self.follows_to(ring);
+        self.sends(Errand::Tells(requests));
+    }
+
+    fn follows_to(&mut self, ring: &str) {
+        let moved = self.in_hand().map(|place| Place {
+            ring: ring.to_owned(),
+            ..place
+        });
+
+        self.chosen.clear();
+        self.takes_up(moved);
     }
 
     fn answered(&mut self, answer: Answer, desk: &mut Desk<Message>) {
@@ -1076,14 +1239,15 @@ impl Keyring {
             self.asking = None;
         } else if let Some(editing) = self.editing.take() {
             desk.give_the_keys_to_an_area(row_key(editing.place()));
-        } else if self.is_searching() {
+        } else if self.is_deep && !self.has_a_pane() {
+            self.goes_back_to_the_list(desk);
+        } else if self.is_searching() || self.is_finding {
             self.query.clear();
+            self.is_finding = false;
             self.chosen.clear();
             desk.give_the_keys_to_an_area("");
         } else if !self.chosen.is_empty() {
             self.chosen.clear();
-        } else if self.open.is_some() {
-            self.folds();
         } else {
             self.asked_to_close(desk);
         }
@@ -1095,7 +1259,7 @@ impl Keyring {
             return false;
         };
         let at = self
-            .entry_in_hand()
+            .in_hand()
             .and_then(|place| rows.iter().position(|row| *row == place));
         let next = match at {
             Some(at) => at.saturating_add_signed(by).min(last),
@@ -1116,7 +1280,7 @@ impl Keyring {
                 self.chosen.push(place.clone());
             }
 
-            self.open = None;
+            self.is_deep = false;
         } else {
             self.chosen.clear();
         }
@@ -1167,34 +1331,44 @@ impl Keyring {
             Key::Left | Key::Right | Key::Keypad(Keypad::Left | Keypad::Right)
                 if can_walk && held.is_empty() =>
             {
-                let is_on_a_row = match &keys {
-                    Keys::Area(key) => key.starts_with(ROW),
-                    Keys::Nowhere => true,
-                    Keys::Field(_) | Keys::Elsewhere => false,
-                };
-                let Some(place) = self.entry_in_hand().filter(|_| is_on_a_row) else {
+                let goes_on = matches!(event.key, Key::Right | Key::Keypad(Keypad::Right));
+                let Keys::Area(key) = &keys else {
                     return Heeded::Not;
                 };
 
-                if matches!(event.key, Key::Right | Key::Keypad(Keypad::Right)) {
-                    desk.give_the_keys_to_an_area(row_key(&place));
-                    self.unfolds(place);
-                } else if self.open.is_some() {
-                    desk.give_the_keys_to_an_area(row_key(&place));
-                    self.folds();
+                if let Some(group) = key.strip_prefix(GROUP) {
+                    if self.is_folded(group) == goes_on {
+                        self.folds_a_group(group.to_owned());
+                    }
+
+                    return Heeded::Anew;
+                }
+
+                let is_on_a_row = key.starts_with(ROW);
+
+                match self.in_hand() {
+                    Some(place) if goes_on && is_on_a_row => self.goes_into(place, desk),
+
+                    Some(_) if !goes_on && key.starts_with(FIRST_BUTTON) => {
+                        self.goes_back_to_the_list(desk);
+                    }
+
+                    _ => return Heeded::Not,
                 }
 
                 Heeded::Anew
             }
 
             Key::Enter | Key::Keypad(Keypad::Enter) if can_walk && held.is_empty() => {
-                match (&keys, &self.open) {
-                    (Keys::Area(key), Some(open)) if *key == row_key(open) => {
-                        desk.give_the_keys_to_an_area(first_button_key(open));
+                let is_on_a_row = matches!(&keys, Keys::Area(key) if key.starts_with(ROW));
+
+                match self.in_hand().filter(|_| is_on_a_row) {
+                    Some(place) => {
+                        self.goes_into(place, desk);
                         Heeded::Anew
                     }
 
-                    _ => Heeded::Not,
+                    None => Heeded::Not,
                 }
             }
 
@@ -1227,7 +1401,7 @@ impl Keyring {
 
     fn searched(&mut self) {
         self.chosen.clear();
-        self.open = None;
+        self.is_deep = false;
         self.editing = None;
         self.takes_up(None);
     }
@@ -1256,18 +1430,60 @@ impl Keyring {
     }
 
     pub fn move_menu(&self, places: &[Place]) -> Vec<Vec<Entry<Message>>> {
+        menus::where_to_move(&self.listed, places)
+    }
+
+    pub fn order_menu(&self) -> Vec<Vec<Entry<Message>>> {
+        let named = [
+            (words::last_read(), Order::LastRead),
+            (vde_words::common::name(), Order::Name),
+            (words::last_modified(), Order::Modified),
+        ];
+
         vec![
-            self.rings_to_move_to(places)
+            named
                 .into_iter()
-                .map(|ring| {
-                    entry(
-                        Icon::Key,
-                        self.called_ring(&ring),
-                        Message::Moves(places.to_vec(), ring),
-                    )
-                })
+                .map(|(name, order)| ticked(name, order == self.order, Message::Sorts(order)))
                 .collect(),
         ]
+    }
+
+    pub fn programs_menu(&self) -> Vec<Vec<Entry<Message>>> {
+        let all = ticked(
+            words::all_apps(),
+            self.lately_of.is_none(),
+            Message::FiltersByProgram(None),
+        );
+        let programs = model::programs(&self.listed, &self.gone)
+            .into_iter()
+            .map(|program| {
+                ticked(
+                    self.faces.called(&program.id),
+                    self.lately_of.as_ref() == Some(&program.id),
+                    Message::FiltersByProgram(Some(program.id)),
+                )
+            })
+            .collect();
+
+        vec![vec![all], programs]
+    }
+
+    pub fn program_menu(&self, program: &str) -> Vec<Vec<Entry<Message>>> {
+        let mut all = vec![entry(
+            Icon::History,
+            words::show_recent_access(),
+            Message::ShowsWhatItAsked(program.to_owned()),
+        )];
+
+        if !NOBODY.contains(&program) {
+            all.push(leads_on(entry(
+                Icon::Folder,
+                words::change_the_location(),
+                Message::OffersNewPlaces(program.to_owned()),
+            )));
+        }
+
+        vec![all]
     }
 
     pub fn places_menu(&self, program: &str) -> Vec<Vec<Entry<Message>>> {
@@ -1297,70 +1513,23 @@ impl Keyring {
         ]
     }
 
+    pub fn menus_of_items(&self) -> MenusOfItems {
+        MenusOfItems {
+            listed: Rc::clone(&self.listed),
+            chosen: self.chosen.clone(),
+            shown: self.shown.as_ref().map(|(shown, _)| shown.clone()),
+        }
+    }
+
     pub fn entry_menu(&self, place: &Place) -> Vec<Vec<Entry<Message>>> {
-        let places = if self.chosen.contains(place) {
-            self.chosen.clone()
-        } else {
-            vec![place.clone()]
-        };
-        let is_shown = self.shown.as_ref().is_some_and(|(shown, _)| shown == place);
-        let mut first = Vec::new();
-
-        if places.len() == 1 {
-            let (sign, name) = if is_shown {
-                (Icon::EyeShut, words::hide_secret())
-            } else {
-                (Icon::Eye, words::show_secret())
-            };
-
-            first.extend([
-                keyed(
-                    entry(
-                        Icon::Copy,
-                        words::copy_secret(),
-                        Message::Copies(place.clone()),
-                    ),
-                    "ctrl+c",
-                ),
-                keyed(entry(sign, name, Message::Shows(place.clone())), "ctrl+h"),
-                keyed(
-                    entry(
-                        Icon::Pencil,
-                        words::rename_ellipsis(),
-                        Message::Renames(place.clone()),
-                    ),
-                    "f2",
-                ),
-                entry(
-                    Icon::Edit,
-                    words::change_secret(),
-                    Message::Changes(place.clone()),
-                ),
-            ]);
-        }
-
-        if !self.rings_to_move_to(&places).is_empty() {
-            first.push(leads_on(entry(
-                Icon::Exchange,
-                words::move_to(),
-                Message::OffersToMove(places.clone()),
-            )));
-        }
-
-        vec![
-            first,
-            vec![keyed(
-                entry(Icon::Trash, words::remove(), Message::Removes(places)),
-                "delete",
-            )],
-        ]
+        self.menus_of_items().of(place)
     }
 
     pub fn ring_menu(&self, ring: &str) -> Vec<Vec<Entry<Message>>> {
         let mut first = vec![keyed(
             entry(
                 Icon::Pencil,
-                words::rename_ellipsis(),
+                vde_words::common::rename(),
                 Message::RenamesTheRing(ring.to_owned()),
             ),
             "f2",
@@ -1385,38 +1554,14 @@ impl Keyring {
     }
 
     pub fn main_menu(&self) -> Vec<Vec<Entry<Message>>> {
-        let config::Keyring {
-            locks_with_the_screen,
-            locks_after,
-            ..
-        } = self.settings;
         let asks = self.listed.asks;
 
         vec![
-            vec![keyed(
-                entry(Icon::Lock, words::lock_now(), Message::LocksNow),
-                "ctrl+l",
+            vec![ticked(
+                words::ask_before_programs_read(),
+                asks,
+                Message::AsksBeforeReading(!asks),
             )],
-            vec![
-                ticked(
-                    words::lock_with_the_screen(),
-                    locks_with_the_screen,
-                    Message::LocksWithTheScreen(!locks_with_the_screen),
-                ),
-                Entry {
-                    about: rest_time(locks_after),
-                    ..leads_on(entry(
-                        Icon::Blank,
-                        words::lock_after_resting(),
-                        Message::OffersRestTimes,
-                    ))
-                },
-                ticked(
-                    words::ask_before_programs_read(),
-                    asks,
-                    Message::AsksBeforeReading(!asks),
-                ),
-            ],
             vec![
                 entry(Icon::Save, words::save_a_copy(), Message::AsksToSaveACopy),
                 entry(
@@ -1428,12 +1573,17 @@ impl Keyring {
             .into_iter()
             .chain(self.others_that_keep().into_iter().map(|desktop| {
                 entry(
-                    Icon::Key,
+                    Icon::Fetch,
                     words::bring_over_from_ellipsis(name_of(desktop)),
                     Message::AsksToBringOver(desktop),
                 )
             }))
             .collect(),
+            vec![entry(
+                Icon::Settings,
+                words::keyring_settings(),
+                Message::Goes(Page::Ring(self.usual_ring())),
+            )],
         ]
     }
 
@@ -1473,7 +1623,7 @@ impl Keyring {
             }
 
             Message::Answered(answer) => self.answered(answer, desk),
-            Message::Looked(found) => self.faces.learns(found),
+            Message::Looked(found) => Rc::make_mut(&mut self.faces).learns(found),
 
             Message::OwnIcons(small, large) => {
                 self.small_icon = small;
@@ -1482,10 +1632,12 @@ impl Keyring {
 
             Message::Tick(now) => self.ticks(now, desk),
             Message::Goes(page) => self.goes(page),
-            Message::Steps(stepping) => self.steps_by_the_mouse(stepping),
+            Message::Steps(stepping) => self.steps_by_the_mouse(stepping, desk),
 
             Message::FindsChosen => {
                 if self.stage == Stage::Open {
+                    self.is_finding = true;
+                    self.is_deep = false;
                     desk.give_the_keys_to_a_field(SEARCH);
                 }
             }
@@ -1496,11 +1648,28 @@ impl Keyring {
             }
 
             Message::Pressed(place) => self.picks(place, desk),
-            Message::Unfolds(place) => self.unfolds(place),
-            Message::Folds => self.folds(),
+            Message::IsAskedAbout(place) => self.is_asked_about(place),
+            Message::Opens(place) => self.opens(place, desk),
+
+            Message::Finds(place) => {
+                self.goes(Page::All);
+
+                if let Some(held) = model::held(&self.listed, &place) {
+                    self.folded
+                        .remove(&model::group_of_a_program(&held.item.by));
+                }
+
+                self.opens(place, desk);
+            }
+
+            Message::GoesInto(place) => self.goes_into(place, desk),
+            Message::GoesBack => self.goes_back_to_the_list(desk),
+            Message::FoldsAGroup(group) => self.folds_a_group(group),
+            Message::Sorts(order) => self.order = order,
             Message::Shows(place) => self.shows(place),
 
             Message::Copies(place) => {
+                self.chosen.clear();
                 self.takes_up(Some(place.clone()));
                 self.reveals(place, Purpose::Copy);
             }
@@ -1511,7 +1680,7 @@ impl Keyring {
                 let name = model::held(&self.listed, &place).map(|held| held.item.label.clone());
 
                 if let Some(name) = name {
-                    self.unfolds(place.clone());
+                    self.opens(place.clone(), desk);
                     self.editing = Some(Editing::Name { place, name });
                 }
             }
@@ -1533,7 +1702,7 @@ impl Keyring {
             }
 
             Message::Changes(place) => {
-                self.unfolds(place.clone());
+                self.opens(place.clone(), desk);
                 self.forgets_what_is_shown();
                 self.editing = Some(Editing::Value {
                     place,
@@ -1578,29 +1747,17 @@ impl Keyring {
             Message::Removes(places) => self.removes(places),
             Message::Undoes => self.undoes(),
 
-            Message::Moves(places, ring) => {
-                let requests = places
-                    .into_iter()
-                    .filter(|place| place.ring != ring)
-                    .map(|place| Request::Changes {
-                        place,
-                        change: Change::MovesTo(ring.clone()),
-                    })
-                    .collect();
-
-                self.chosen.clear();
-                self.folds();
-                self.takes_up(None);
-                self.sends(Errand::Tells(requests));
-            }
+            Message::Moves(places, ring) => self.moves(places, &ring),
 
             Message::OffersToMove(places) => desk.offer(self.move_menu(&places)),
 
             Message::Rules(program, rule) => {
+                let rules = &mut Rc::make_mut(&mut self.listed).rules;
+
                 if rule == Rule::Ask {
-                    self.listed.rules.remove(&program);
+                    rules.remove(&program);
                 } else {
-                    self.listed.rules.insert(program.clone(), rule);
+                    rules.insert(program.clone(), rule);
                 }
 
                 self.sends(Errand::Tells(vec![Request::Rules { program, rule }]));
@@ -1610,47 +1767,66 @@ impl Keyring {
                 self.shows_only_the_refused = only_the_refused;
             }
 
+            Message::FiltersByProgram(program) => self.lately_of = program,
+
+            Message::ShowsWhatItAsked(program) => {
+                self.goes(Page::Lately);
+                self.lately_of = Some(program);
+                self.shows_only_the_refused = false;
+            }
+
             Message::LocksNow => self.locks(desk),
 
             Message::LocksWithTheScreen(locks) => {
                 self.settings_change(SettingsChange::LocksWithTheScreen(locks));
             }
 
-            Message::OffersRestTimes => desk.offer(self.rest_times_menu()),
-
             Message::LocksAfter(minutes) => {
                 self.settings_change(SettingsChange::LocksAfter(minutes));
             }
 
             Message::AsksBeforeReading(asks) => {
-                self.listed.asks = asks;
+                Rc::make_mut(&mut self.listed).asks = asks;
                 self.sends(Errand::Tells(vec![Request::AsksBeforeReading(asks)]));
             }
 
             Message::TakesTheHeed => {
-                self.listed.heed = None;
+                Rc::make_mut(&mut self.listed).heed = None;
                 self.sends(Errand::Tells(vec![Request::HeedIsTaken]));
             }
 
-            Message::AsksForARing => {
+            Message::AsksForARing(takes) => {
                 self.asking = Some(Asks::NewKeyring {
                     name: String::new(),
+                    takes,
                 });
             }
 
             Message::NamedTheNewRing(typed) => {
-                if let Some(Asks::NewKeyring { name }) = &mut self.asking {
+                if let Some(Asks::NewKeyring { name, .. }) = &mut self.asking {
                     *name = typed;
                 }
             }
 
             Message::MakesTheRing => {
-                if let Some(Asks::NewKeyring { name }) = &self.asking
-                    && !name.trim().is_empty()
-                {
+                let is_named = matches!(
+                    &self.asking,
+                    Some(Asks::NewKeyring { name, .. }) if !name.trim().is_empty()
+                );
+
+                if is_named && let Some(Asks::NewKeyring { name, takes }) = self.asking.take() {
                     let label = name.trim().to_owned();
 
-                    self.asking = None;
+                    self.into_a_new_ring = (!takes.is_empty()).then(|| IntoANewRing {
+                        label: label.clone(),
+                        places: takes,
+                        known: self
+                            .listed
+                            .rings
+                            .iter()
+                            .map(|ring| ring.id.clone())
+                            .collect(),
+                    });
                     self.sends(Errand::Tells(vec![Request::AddsARing { label }]));
                 }
             }
@@ -1661,8 +1837,11 @@ impl Keyring {
             }
 
             Message::RingNamed(typed) => {
-                if let Some(Page::Ring(id)) = &self.page
-                    && let Some(ring) = self.listed.rings.iter_mut().find(|ring| ring.id == *id)
+                if let Page::Ring(id) = &self.page
+                    && let Some(ring) = Rc::make_mut(&mut self.listed)
+                        .rings
+                        .iter_mut()
+                        .find(|ring| ring.id == *id)
                 {
                     ring.label = typed;
                 }
@@ -1676,7 +1855,7 @@ impl Keyring {
             }
 
             Message::MakesUsual(ring) => {
-                self.listed.usual.clone_from(&ring);
+                Rc::make_mut(&mut self.listed).usual.clone_from(&ring);
                 self.changes_the_ring(ring, RingChange::IsTheUsual);
             }
 
@@ -1686,7 +1865,7 @@ impl Keyring {
 
             Message::RemovesTheRing => {
                 if let Some(Asks::RemoveKeyring { ring }) = self.asking.take() {
-                    self.page = None;
+                    self.page = Page::All;
                     self.changes_the_ring(ring, RingChange::IsRemoved);
                 }
             }
@@ -1799,7 +1978,9 @@ impl Keyring {
 
             Message::ForgetsTheOwn => {
                 if let Some(Asks::ForgetTheOwn { program }) = self.asking.take() {
-                    self.listed.own.retain(|known| *known != program);
+                    Rc::make_mut(&mut self.listed)
+                        .own
+                        .retain(|known| *known != program);
                     self.sends(Errand::Tells(vec![Request::ForgetsTheOwn { program }]));
                 }
             }
@@ -1904,24 +2085,30 @@ impl Keyring {
             }
 
             Message::CopiesChosen => {
-                if let Some(place) = self.entry_in_hand() {
+                if let Some(place) = self.in_hand() {
                     self.does(Message::Copies(place), desk);
                 }
             }
 
             Message::ShowsChosen => {
-                if let Some(place) = self.entry_in_hand() {
+                if let Some(place) = self.in_hand() {
                     self.shows(place);
                 }
             }
 
-            Message::RenamesChosen => match self.page() {
+            Message::GoesIntoChosen => {
+                if let Some(place) = self.in_hand() {
+                    self.goes_into(place, desk);
+                }
+            }
+
+            Message::RenamesChosen => match &self.page {
                 Page::Ring(ring) if !self.is_searching() && ring != PASSING => {
                     desk.give_the_keys_to_a_field(RING_NAME);
                 }
 
                 _ => {
-                    if let Some(place) = self.entry_in_hand() {
+                    if let Some(place) = self.in_hand() {
                         self.does(Message::Renames(place), desk);
                     }
                 }
@@ -1929,7 +2116,7 @@ impl Keyring {
 
             Message::RemovesChosen => {
                 let places = if self.chosen.is_empty() {
-                    self.entry_in_hand().into_iter().collect()
+                    self.in_hand().into_iter().collect()
                 } else {
                     self.chosen.clone()
                 };
@@ -1986,8 +2173,8 @@ impl App for Keyring {
 
     fn size(&self) -> vde_core::Size {
         vde_core::Size {
-            width: 1180,
-            height: 760,
+            width: 1000,
+            height: 660,
         }
     }
 
@@ -2009,7 +2196,7 @@ impl App for Keyring {
     fn page(&self) -> String {
         match &self.stage {
             Stage::Open if self.is_searching() => "search".to_owned(),
-            Stage::Open => format!("{:?}", self.page()),
+            Stage::Open => format!("{:?}", self.page),
             stage => format!("{stage:?}"),
         }
     }
@@ -2050,7 +2237,7 @@ impl App for Keyring {
 
         if dress != self.dress {
             self.dress = dress;
-            self.faces = Faces::default();
+            self.faces = Rc::default();
             self.asked_for_faces.clear();
             self.looks_up_the_programs();
         }
@@ -2062,10 +2249,46 @@ impl App for Keyring {
     }
 
     fn is_fitted(&mut self, width: f32, _: f32) -> bool {
-        let has_changed = crate::view::is_laid_out_differently(self.width, width);
+        let has_changed = crate::view::is_laid_out_differently(self.width, width, self.text_share);
 
         self.width = width;
+        self.keeps_only_what_is_seen();
         has_changed
+    }
+
+    fn comes_into_sight(&mut self, is_in_sight: bool, _: &mut Desk<Message>) {
+        self.is_out_of_sight = !is_in_sight;
+    }
+
+    fn catches_up_at(&self) -> Option<Instant> {
+        const IS_LOCKED_BY: Duration = Duration::from_secs(2);
+
+        let locks = self.locks.filter(|_| !self.is_out_of_sight)?;
+
+        if locks.told == 0 {
+            locks.at.checked_add(IS_LOCKED_BY)
+        } else {
+            locks.turns_at()
+        }
+    }
+
+    fn catches_up(&mut self) -> bool {
+        let now = Instant::now();
+        let is_due = self.catches_up_at().is_some_and(|at| at <= now);
+        let Some(locks) = self.locks.as_mut().filter(|_| is_due) else {
+            return false;
+        };
+        let has_waited_for_the_lock = locks.told == 0;
+
+        locks.told = minutes_left(locks.at, now);
+
+        if has_waited_for_the_lock {
+            self.locks = None;
+            self.sends(Errand::Looks);
+            self.runs_the_errands();
+        }
+
+        true
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
@@ -2074,6 +2297,7 @@ impl App for Keyring {
         }
 
         self.does(message, desk);
+        self.keeps_only_what_is_seen();
         self.shows_what_is_typed &= self.asking.is_some();
         self.runs_the_errands();
     }
@@ -2109,6 +2333,7 @@ impl App for Keyring {
 
                 let heeded = self.hears_a_key(event, desk);
 
+                self.keeps_only_what_is_seen();
                 self.runs_the_errands();
                 heeded
             }
@@ -2147,7 +2372,7 @@ impl App for Keyring {
             ),
         ];
 
-        if self.entry_in_hand().is_some() || !self.chosen.is_empty() {
+        if self.in_hand().is_some() || !self.chosen.is_empty() {
             all.extend([
                 command(
                     Icon::Copy,
@@ -2161,6 +2386,8 @@ impl App for Keyring {
                     Key::Letter('h'),
                     Message::ShowsChosen,
                 ),
+                Command::new(Icon::Info, words::details(), Message::GoesIntoChosen)
+                    .on(Chord::new(Modifiers::ALT, Key::Enter)),
                 bare(
                     Icon::Trash,
                     words::remove(),
@@ -2188,35 +2415,7 @@ impl App for Keyring {
 
         all
     }
-
-    fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        if self.stage != Stage::Open {
-            return Vec::new();
-        }
-
-        let entries = self.main_menu();
-
-        vec![
-            TitleButton {
-                tone: Tone::Success,
-                said: Some(words::opened()),
-                means: Some(Message::Nothing),
-                ..TitleButton::of(Icon::Unlocked, words::opened())
-            },
-            TitleButton {
-                means: Some(Message::LocksNow),
-                chord: Some(Chord::new(Modifiers::CONTROL, Key::Letter('l'))),
-                ..TitleButton::of(Icon::Lock, words::lock_now())
-            },
-            TitleButton {
-                menu: Some(std::rc::Rc::new(move || entries.clone())),
-                ..TitleButton::of(Icon::More, words::more())
-            },
-        ]
-    }
 }
-
-pub const ROW: &str = "row:";
 
 pub fn row_key(place: &Place) -> String {
     format!("{ROW}{}:{}", place.ring, place.item.0)
@@ -2228,8 +2427,12 @@ pub fn seconds_left(until: Instant, now: Instant) -> u64 {
     left.as_secs() + u64::from(left.subsec_millis() > 0)
 }
 
+fn minutes_left(until: Instant, now: Instant) -> u64 {
+    seconds_left(until, now).div_ceil(60)
+}
+
 pub fn first_button_key(place: &Place) -> String {
-    format!("show:{}:{}", place.ring, place.item.0)
+    format!("{FIRST_BUTTON}{}:{}", place.ring, place.item.0)
 }
 
 pub fn rest_time(minutes: u32) -> String {
@@ -2240,39 +2443,11 @@ pub fn rest_time(minutes: u32) -> String {
     }
 }
 
-pub fn entry(icon: Icon, text: impl Into<String>, means: Message) -> Entry<Message> {
-    Entry {
-        means,
-        icon,
-        text: text.into(),
-        about: String::new(),
-        chords: Vec::new(),
-        marked: None,
-    }
-}
-
 pub const fn name_of(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Kde => "KDE",
         Desktop::Gnome => "GNOME",
     }
-}
-
-fn ticked(text: impl Into<String>, is_on: bool, means: Message) -> Entry<Message> {
-    let icon = if is_on { Icon::Check } else { Icon::Blank };
-
-    entry(icon, text, means)
-}
-
-fn keyed(entry: Entry<Message>, chord: &str) -> Entry<Message> {
-    Entry {
-        chords: vec![chord.to_owned()],
-        ..entry
-    }
-}
-
-fn leads_on(entry: Entry<Message>) -> Entry<Message> {
-    keyed(entry, Entry::<Message>::LEADS_ON)
 }
 
 fn chosen(choosing: &Choosing) -> io::Result<Option<PathBuf>> {

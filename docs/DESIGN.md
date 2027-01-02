@@ -174,6 +174,12 @@ thin rails, and lie flat.
 
 - **A row** is the usual part: an icon, a name, a quiet second line, and one thing at its end (a tick, a number, a switch, a chevron). The whole of it is pressed. A button at its end lies as far
   from the side as from the top, up to 16, also in a row that fills its card. What lies beside words is in the middle of the row, whatever the height of the words.
+- **What is chosen in a list is told beside it** (Keyring): a pane of `bar` at the right, as wide as 296, with the thing's picture at 32, its name in bold over as many lines as it needs,
+  what is done with it as quiet buttons of 28, then facts in rows of 26, then groups under small headings. The list never leaves, and the arrows walk from one to the next. Where there is no room for both,
+  a press opens the same as a page with an arrow back.
+- **Two lines that belong together lie close**: 18 and 16 in a row of a list, and a name over several lines is `Element::CloseProse`. What is read as sentences is `Element::prose`, with more air.
+- **The bar of what scrolls in a sidebar lies in its edge**, so that its rows are as far from the left as from the right, whether they scroll or not.
+- **A list across apps is grouped** under the name of each, small, bold and faint, in a row of 32 with a caret that folds it. Rows of two lines are 48, their picture 24.
 - **A table** has its headings over the edges of their columns, also where a scrollbar takes room beside the rows. Tiles and choices end where the page does.
 - **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow.
 - **How heavy something is** is said by the colour of its number alone (`heat.rs` of `vde-tasks`): `faint` at rest, `text`, `warning`, and bold in `danger` for what slows the computer down. A row has no ground

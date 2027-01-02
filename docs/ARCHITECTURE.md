@@ -441,10 +441,12 @@ Lowering takes the unit away or writes the lower level, and holds from the next 
 holds the line to `vde-helper`, the kernel lets no other program of the same person read its memory or take its files.
 
 **`vde-keyring` shows what `vde-secrets` keeps, and holds no more of it than is seen.** It asks for a value only to show or
-copy it and drops it once it is hidden, something else is chosen, the window loses the keys or the keyring locks. What it
-copies is marked as a secret and taken back after half a minute. The service knows VDE's own by their program file, which it
+copy it and drops it once it is hidden, something else is chosen, its details go out of sight, the window loses the keys or the keyring locks. A shown one is
+written letter by letter, as what measures and draws text remembers the words it was given: so those hold single letters and never the whole. What it
+copies is marked as a secret, which the clipboard history never takes in, and taken back after half a minute, counted down beside the item or, where that is out of sight, at the foot of the page. The service knows VDE's own by their program file, which it
 can read only of a process that may be dumped, so this window closes itself to the others once the service has answered it,
-not before. What is removed is held back in the window while Undo is offered, and carried out when it closes or locks.
+not before. Its list builds only the rows in sight (`Element::Many` for each group), with the one in hand as an element of its own, so that the keys find it however far
+it lies. Where there is no room for the details beside the list they are a page of their own. What is removed is held back in the window while Undo is offered, and carried out when it closes or locks.
 
 **Shares of the network are folders like any other.** `vde-shares` finds computers over mDNS (`_smb._tcp`, `_nfs._tcp`
 and `_sftp-ssh._tcp`, combining a computer that offers more than one into a single entry), lists what they share and
@@ -3618,6 +3620,11 @@ those in a sandbox. No keyring of another desktop is started or asked.
   `~/.local/state/vde/keyring-seen`, written only once the file is on the disk. A file of another name or a lower count is used as it is, as it may be all there is, and the person is told
   by a notice and above the page of `vde-keyring` until they dismiss it. What lay there from the day before may be newer and is put aside. The same is said where the file of the day before had to be used. Who puts back both files together, or the whole
   home folder, is not noticed, nor who takes the mark away, as then nothing says what came last.
+- **How often an entry was read is counted by day**, for 30 days, inside the sealed file with the entry (`by_day` of `Item`): the day, how many readings and how many refusals, as three numbers and
+  no more. Like the list of what was read it takes the same program within a minute as one. A file from before has none of it and opens as it did, and an older VDE that opens a newer
+  file leaves it out.
+- **It says when it will lock** where the person set a time (`locks_within` of `Listed`), and who listens hears that the time began again, but once a minute at most. Who is asked about just now is told as well,
+  for as long as the question stands. Showing or copying a password in `vde-keyring` counts as use.
 - **It is written whole beside the old one**, brought to the disk and then put in its place. The file of the day before stays next to it. One that is
   damaged, or of a newer VDE, is never written over. Where it cannot be written, as on a full disk, it locks all the same and is written once it is open again.
 - **A new password means a new key of chance**, so who knew the former password and has an old file reads nothing that is kept afterwards. A file that

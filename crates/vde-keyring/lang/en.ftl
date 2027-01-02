@@ -1,6 +1,7 @@
 keyring = Keyring
 keyring-about = Manage saved passwords and keys, and which apps can read them.
 opened = Unlocked
+locks-in = Locks in { $minutes } min
 lock-now = Lock now
 lock-with-the-screen = Lock with the screen
 lock-after-resting = Lock when idle
@@ -20,36 +21,36 @@ save-a-copy = Create encrypted backup…
 bring-back-a-saved-copy = Restore backup…
 
 search-the-keyring = Search keyring
+all-items = All items
 programs = Apps
 keyrings = Keyrings
 new-keyring = New keyring
-lately = Recent
+new-keyring-ellipsis = New keyring…
+keyring-settings = Keyring settings
+lately = Recent access
+all-apps = All apps
+show-recent-access = Show recent access
+asking = Asking
 login = Login
 until-you-log-out = Until you log out
 unknown-program = Unknown app
+sort-by = Sort by
+last-read = Last read
+last-modified = Modified
+back = Back
+details = Details
 
-keeps-things =
-    { $count ->
-        [one] { $count } item saved
-       *[other] { $count } items saved
-    }
-keeps-nothing = No saved items
-keeps-nothing-and-may-read =
-    { $count ->
-        [one] No saved items, can read { $count } item of other apps
-       *[other] No saved items, can read { $count } items of other apps
-    }
+keeps-nothing-about = { $program } has not saved any passwords.
 what-it-keeps = Saved items
-allowed-for-good = Always allowed
-kept-by-and-allowed = Saved by { $program } · allowed { $when }
-what-it-may-read = Access to other apps' items
+allowed-for-good = Can also read
+what-it-may-read = Other apps’ items
 ask = Ask
 always = Always
 never = Never
 what-the-rules-mean = Ask applies to items of other apps. Never blocks everything.
-place-of-the-app = App location
-place-of-the-app-about = If { $program } was moved, select its new location. It keeps its items and permissions.
+place-of-the-app = Location
 change-the-place = Change…
+change-the-location = Change location
 choose-another-file = Choose file…
 choose-the-app = Choose an app
 not-an-app = This file is not an app
@@ -64,47 +65,44 @@ forget-ellipsis = Delete…
 forget-the-own-title = Delete key
 forget-the-own = Delete the key of { $program }?
 forget-the-own-about = The app can no longer open the files it encrypted with this key. It gets a new key when it needs one.
-who-came-for-its-things = Access history
-nobody-came = No app has accessed them yet
 nothing-was-asked = No activity yet
 nothing-was-asked-about = Apps that read passwords are listed here
-read-one = { $program } read an item
-asked-for-one = { $program } requested an item
 
-entry-line = { $ring } · modified { $changed } · last read { $read }
-entry-line-unread = { $ring } · modified { $changed } · never read
-read-today = Last read today at { $time }
-read-yesterday = Last read yesterday at { $time }
-read-at = Last read { $when }
+read-today = Read today, { $time }
+read-yesterday = Read yesterday, { $time }
+read-at = Read { $day }, { $time }
 not-read-yet = Never read
-today-at = today at { $time }
-yesterday-at = yesterday at { $time }
-day-at = { $day } at { $time }
-today-comma = Today, { $time }
-yesterday-comma = Yesterday, { $time }
-day-comma = { $day }, { $time }
 
-secret = Password
+show = Show
 show-secret = Show password
 shown-but-not-told = Visible on the screen, hidden from other apps
+hide = Hide
 hide-secret = Hide password
 change = Change
 copy-secret = Copy password
+copied = Copied
+item-name = Item name
 not-text = This is binary data and cannot be shown or copied.
 new-secret = New password
 will-use-this = { $program } will use this from now on.
 change-secret = Change password…
-rename-ellipsis = Rename…
-rename-entry = Rename
-keep-the-name = Save name
-leave-the-name = Cancel renaming
 more = More
-fold = Collapse
-unfold = Expand
-also-read-by = Other apps with access
-allowed-since = since { $when }
+also-read-by = Apps with access
+saved-it = Saved it { $when }
+allowed-since = Since { $when }
 take-back = Revoke
-made-by = Created by { $program } on { $when }
+read-in-the-last-days = Read in the last 30 days
+read-times =
+    { $count ->
+        [0] Never read
+        [one] Read once
+       *[other] Read { $count } times
+    }
+blocked-times =
+    { $count ->
+        [one] blocked once
+       *[other] blocked { $count } times
+    }
 remove = Delete
 move-to = Move to
 move-to-another-keyring = Move to another keyring
@@ -124,7 +122,6 @@ removed-many =
        *[other] { $count } items deleted
     }
 
-which-read-what = Which apps read which items, and what was blocked
 all = All
 refused = Blocked
 read-by = Read by { $program }
@@ -133,16 +130,6 @@ you-said-no = Denied by you
 set-to-never = Set to never
 nothing-refused = Nothing was blocked
 
-the-usual-keyring =
-    { $count ->
-        [one] Default keyring · { $count } item
-       *[other] Default keyring · { $count } items
-    }
-a-keyring =
-    { $count ->
-        [one] { $count } item
-       *[other] { $count } items
-    }
 for-every-keyring = All keyrings
 opens-when-you-sign-in = Unlock at login
 with-the-password-of-this-computer = Uses your login password
@@ -163,9 +150,6 @@ found-count =
         [one] { $count } found
        *[other] { $count } found
     }
-found-in-one = In { $ring }.
-found-in-two = In { $first } and { $second }.
-found-in-several = In several keyrings.
 nothing-called = No results for “{ $query }”
 searched-everywhere = All keyrings were searched.
 clear-search = Clear search
@@ -196,9 +180,6 @@ old-one-is-put-aside = The old keyring is kept as a backup.
 
 nothing-kept-title = No saved items
 nothing-kept-about = Passwords and keys saved by apps appear here.
-bring-back-a-copy-button = Restore backup
-open-and-locks-with-the-screen = The keyring is unlocked. It locks with the screen.
-open-now = The keyring is unlocked.
 
 another-file-was-put-there = The keyring file was replaced by an older or different version. Recently saved passwords may be missing.
 file-of-the-day-before-was-used = The keyring file was damaged or missing, so an automatic backup was restored. Recently saved passwords may be missing.
@@ -261,7 +242,8 @@ not-understood = The keyring sent an invalid answer.
 no-file-chooser = The file dialog could not be opened: { $why }
 
 bring-over-from = Import passwords from { $desktop }
-bring-over-from-ellipsis = Import passwords from { $desktop }…
+bring-over-from-ellipsis = Import from { $desktop }…
+import-from-ellipsis = Import from { $desktop }…
 bring-over-from-about = Enter the password that protects them in { $desktop }. Usually it is your login password. Nothing is changed in { $desktop }.
 bring-over-without-a-password = { $desktop } saves these without a password, so none is needed. Nothing is changed in { $desktop }.
 keeps-passwords-too = { $desktop } has saved passwords too
