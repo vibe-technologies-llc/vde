@@ -11,6 +11,10 @@ pub enum Belongs {
 }
 
 impl Belongs {
+    pub fn of_a_group(path: &str) -> Self {
+        Self::told_by(&format!("0::{path}"))
+    }
+
     pub(crate) fn told_by(groups: &str) -> Self {
         let Some(path) = groups.lines().find_map(|line| line.strip_prefix("0::")) else {
             return Self::Loose;

@@ -99,6 +99,10 @@ keeps what it showed last, lets go of what it can spare, tries again after 100 m
   kernel's own messages are heard (`quotas.rs` of `vde-status`, which needs no rights), the compositor says when graphics memory is full (`vde_graphics_memory_v1`), and the file systems are looked at
   as the clock of the panel goes on, more often only while little is left.
 - Our own pictures in shared memory lie in `memfd`, which is in no quota and no file system that fills up.
+- **One app is closed before everything stands still** (`killed.rs` of `vde-portal`). `systemd-oomd` is asked to watch `app.slice`, where each app has a scope of its own
+  and nothing of the desktop lies, as few distributions set that up. It acts once swap is nine tenths full or the apps stall four fifths of half a minute, and can be turned off
+  (`session.closes-an-app-for-memory`). That is asked of the person's own systemd until the next login, which needs no rights. Whoever closed it, oomd or the kernel (the counts
+  in `memory.events`), a notice names the app and opens it again. It waits two seconds to tell an app that is gone from one that only lost a part.
 
 **A program finds its windows where they were**, after it was started again and after logging in again, where it asks by
 `xdg-session-management-v1`. Place, size, desktop and how a window lay are kept under a name of 128 bits drawn by chance, which only

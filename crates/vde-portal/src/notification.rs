@@ -563,17 +563,26 @@ pub fn listens(bus: &Connection, posted: &Arc<Posted>) -> Result<()> {
 
 pub fn listens_to_notices(
     bus: &Connection,
+    hears: impl FnMut(&Message) + Send + 'static,
+) -> Result<()> {
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(SERVICE)
+        .path(SERVICE_AT)
+        .build();
+
+    hears_signals(bus, rule, hears)
+}
+
+pub fn hears_signals(
+    bus: &Connection,
+    rule: zbus::Result<MatchRule>,
     mut hears: impl FnMut(&Message) + Send + 'static,
 ) -> Result<()> {
     let not_offered = |source| crate::error::Error::NotOffered {
         source: Box::new(source),
     };
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .interface(SERVICE)
-        .path(SERVICE_AT)
-        .build()
-        .map_err(not_offered)?;
+    let rule = rule.map_err(not_offered)?;
 
     let mut heard =
         block_on(MessageStream::for_match_rule(rule, bus, None)).map_err(not_offered)?;

@@ -16,11 +16,21 @@ pub enum SessionPart {
     X11,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Session {
     #[serde(deserialize_with = "known::each_once")]
     pub without: Vec<SessionPart>,
+    pub closes_an_app_for_memory: bool,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            without: Vec::new(),
+            closes_an_app_for_memory: true,
+        }
+    }
 }
 
 impl SessionPart {
