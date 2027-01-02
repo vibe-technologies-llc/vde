@@ -144,6 +144,7 @@ struct Plane {
 pub struct Parts {
     planes: BTreeMap<u32, Plane>,
     is_used: bool,
+    _counted: Option<Counted>,
 }
 
 pub type Assembled = HashMap<ZwpLinuxBufferParamsV1, Parts>;
@@ -360,8 +361,15 @@ impl Dispatch<ZwpLinuxDmabufV1, Arc<Gpu>> for Shell {
         match request {
             zwp_linux_dmabuf_v1::Request::CreateParams { params_id } => {
                 let params = data.init(params_id, Arc::clone(gpu));
+                let counted = shell.count(&params, Counts::BufferParams);
 
-                shell.assembled.insert(params, Parts::default());
+                shell.assembled.insert(
+                    params,
+                    Parts {
+                        _counted: counted,
+                        ..Parts::default()
+                    },
+                );
             }
 
             zwp_linux_dmabuf_v1::Request::GetDefaultFeedback { id } => {
@@ -527,10 +535,12 @@ impl Shell {
             return None;
         }
 
+        let counted = parts._counted.take();
         let parts = std::mem::replace(
             parts,
             Parts {
                 is_used: true,
+                _counted: counted,
                 ..Parts::default()
             },
         );

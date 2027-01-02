@@ -143,15 +143,19 @@ impl Written {
 
     fn at_once(&self, program: &Program) -> WlBuffer {
         let (width, height) = self.size;
+        let params = self.params(program);
 
-        self.params(program).create_immed(
+        let buffer = params.create_immed(
             width,
             height,
             self.format,
             Flags::empty(),
             &program.handle,
             (),
-        )
+        );
+
+        params.destroy();
+        buffer
     }
 }
 

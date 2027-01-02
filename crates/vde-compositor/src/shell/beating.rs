@@ -249,7 +249,7 @@ impl Shell {
                 discard(surface.feedbacks.drain(..));
 
                 for callback in surface.callbacks.drain(..) {
-                    callback.done(now);
+                    callback.raw.done(now);
                 }
             }
         }

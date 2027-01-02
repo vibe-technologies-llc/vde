@@ -41,9 +41,11 @@ use super::{
     pacing::{Haste, Paced},
     presented::discard,
     representation::{Coded, Said},
-    tally::Counted,
+    tally::{Counted, Held},
     timeline::Point as Reached,
 };
+
+const MOST_CALLBACKS_WAITING: usize = 64;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct SurfaceId(pub u64);
@@ -243,8 +245,8 @@ pub struct Change {
     pub source: Option<Option<[f64; 4]>>,
     pub destination: Option<Option<Size>>,
     pub geometry: Option<Rect>,
-    pub callbacks: Vec<WlCallback>,
-    pub feedbacks: Vec<WpPresentationFeedback>,
+    pub callbacks: Vec<Held<WlCallback>>,
+    pub feedbacks: Vec<Held<WpPresentationFeedback>>,
     pub stack: Option<Vec<SurfaceId>>,
     pub places: Vec<(SurfaceId, Point)>,
     pub touched: Option<Option<Region>>,
@@ -383,8 +385,8 @@ pub struct Surface {
     pub told_scale: Option<Scale>,
     pub on: Vec<String>,
     pub unread: Option<Unread>,
-    pub callbacks: Vec<WlCallback>,
-    pub feedbacks: Vec<WpPresentationFeedback>,
+    pub callbacks: Vec<Held<WlCallback>>,
+    pub feedbacks: Vec<Held<WpPresentationFeedback>>,
     pub stack: Vec<SurfaceId>,
     pub moved: Point,
     pub paced: Paced,
@@ -638,6 +640,14 @@ impl Surface {
             && is_as_before(change.source.as_ref(), &self.source)
             && is_as_before(change.destination.as_ref(), &self.destination)
             && is_as_before(change.touched.as_ref(), &self.touched)
+    }
+
+    pub fn answers_the_oldest_callbacks(&mut self, now: Duration) {
+        let too_many = self.callbacks.len().saturating_sub(MOST_CALLBACKS_WAITING);
+
+        for callback in self.callbacks.drain(..too_many) {
+            callback.raw.done(now.as_millis() as u32);
+        }
     }
 
     pub fn take_on(&mut self, mut change: Change) -> Vec<(SurfaceId, Point)> {

@@ -4589,16 +4589,21 @@ is answered the same way. A lock that holds the session stays. What is harmless 
 has it keeps it.
 
 **No program uses up what the others need** (`tally.rs`). A surface, and a file that holds a picture, counts for who made it until it is given back; the
-compositor may hold as many files open as the machine lets it, and one program 4096 surfaces and 4096 files of them, 1024 sessions of capture or of kept
-windows, 65536 steps of regions, 1024 icons with 128 MiB of pictures and 64 doors for sandboxes, Xwayland eight times that. Surfaces share the steps of a
-region until it is changed, and then each copy counts. Who goes beyond, or lets a thousand pictures of one surface wait, is cut off alone. What is told to a program that is busy is kept for it, up to 1 MiB, so that a
-mouse that moves over a program which hangs for a moment does not end it, and one that is known not to answer is told no more of the mouse.
+compositor raises `RLIMIT_NOFILE` to its hard limit (`allow_many_files` in `serve.rs`), and one program may hold 4096 surfaces, 4096 files of them (including
+planes of a dma-buf), 1024 dma-buf parameter objects, 1024 sessions of capture (including the pointer's) or of kept windows, 4096 waiting presentation
+feedbacks and 4096 frame callbacks, 65536 steps of regions, 1024 icons with 128 MiB of pictures and 64 doors for sandboxes, Xwayland eight times that. Surfaces
+share the steps of a region until it is changed, and then each copy counts. Chains of popups stop at 32 deep, as subsurfaces do (`popup.rs`), and popups are
+looked up by their surface while keeping their order. Of the frames a surface drew and nobody saw, all but the
+newest few are told as done, so a program that draws by a clock of its own while it is hidden is never cut off for it. Who goes beyond, or lets a thousand pictures of one surface wait, is cut off alone. What is told to a
+program that is busy is kept for it, up to 1 MiB, so that a mouse that moves over a program which hangs for a moment does not end it, and one that is known
+not to answer is told no more of the mouse.
 
 **No program holds the others up by never pausing** (`Wayland::hear`). Programs are heard in rounds, 4 KiB of each in a round, for a millisecond of a turn or one round; what
 is left waits for the next turn. Input and what the screens have shown are heard before them, so a program that floods the compositor makes the pointer, a
-key and a frame late by that share and not by as long as it likes. The published `wayland-backend` hears one program out before the next and offers no
-way to stop it, so `vendor/wayland-backend` is version 0.3.17 with that changed in `common_poll.rs` and `client.rs`, without the parts that bind
-`libwayland`. Nothing else in it is ours, and its comments stay.
+key and a frame late by that share and not by as long as it likes. The published `wayland-backend` hears one program out before the next, offers no
+way to stop it, and keeps unconsumed incoming file descriptors in `in_fds` without limit, so `vendor/wayland-backend` is version 0.3.17 with that changed in
+`common_poll.rs`, `client.rs` and `socket.rs` (`MAX_FDS_IN = 1024`, matching libwayland's 4 KiB ring of incoming files, clearing them and ending the
+connection past it), without the parts that bind `libwayland`. Nothing else in it is ours, and its comments stay.
 
 **Only the portal is believed when it speaks for a program.** `vde-portal` and `vde-secrets` answer `xdg-desktop-portal`, which asked the person or knows
 the sandbox. Anybody on the bus can call them as well and claim that a picture was allowed, that a screen was shared before, or to be another Flatpak. So

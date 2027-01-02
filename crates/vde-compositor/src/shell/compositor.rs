@@ -17,7 +17,7 @@ use super::{
     Shell,
     buffer::Attached,
     surface::{Part, Region, Role, Rows, Surface, SurfaceId},
-    tally::Counts,
+    tally::{Counts, Held},
 };
 
 const DEEPEST: usize = 32;
@@ -143,6 +143,21 @@ impl Dispatch<WlSurface, SurfaceId> for Shell {
         _: &DisplayHandle,
         data: &mut DataInit<'_, Self>,
     ) {
+        if let wl_surface::Request::Frame { callback } = request {
+            if !shell.surfaces.contains_key(id) {
+                return;
+            }
+
+            let callback = data.init(callback, ());
+            let counted = shell.count(&callback, Counts::Callbacks);
+
+            if let Some(surface) = shell.surfaces.get_mut(id) {
+                surface.pending.callbacks.push(Held::new(callback, counted));
+            }
+
+            return;
+        }
+
         let Some(surface) = shell.surfaces.get_mut(id) else {
             return;
         };
@@ -185,11 +200,7 @@ impl Dispatch<WlSurface, SurfaceId> for Shell {
                 surface.pending.damage.in_pixels.join(&Rows::of(area));
             }
 
-            wl_surface::Request::Frame { callback } => {
-                let callback = data.init(callback, ());
-
-                surface.pending.callbacks.push(callback);
-            }
+            wl_surface::Request::Frame { .. } => {}
 
             wl_surface::Request::SetBufferScale { scale } => {
                 if scale > 0 {

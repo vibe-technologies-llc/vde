@@ -235,9 +235,7 @@ impl Shell {
             .filter(|popup| self.window_of(*popup) == Some(window))
             .collect();
 
-        for popup in open {
-            self.dismiss(popup);
-        }
+        self.dismiss_all(open);
     }
 
     pub(super) fn is_pressed_in_vain(&mut self) {

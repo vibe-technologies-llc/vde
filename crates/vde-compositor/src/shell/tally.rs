@@ -21,6 +21,24 @@ pub enum Counts {
     KibibytesOfIcons,
     StepsOfRegions,
     Sessions,
+    BufferParams,
+    Feedbacks,
+    Callbacks,
+}
+
+#[derive(Debug)]
+pub struct Held<T> {
+    pub raw: T,
+    _counted: Option<Counted>,
+}
+
+impl<T> Held<T> {
+    pub const fn new(raw: T, counted: Option<Counted>) -> Self {
+        Self {
+            raw,
+            _counted: counted,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -39,7 +57,7 @@ pub struct Counted {
 impl Counts {
     pub const KINDS: usize = Self::ALL.len();
 
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 10] = [
         Self::Surfaces,
         Self::Files,
         Self::Doors,
@@ -47,13 +65,16 @@ impl Counts {
         Self::KibibytesOfIcons,
         Self::StepsOfRegions,
         Self::Sessions,
+        Self::BufferParams,
+        Self::Feedbacks,
+        Self::Callbacks,
     ];
 
     const fn most(self) -> u32 {
         match self {
-            Self::Surfaces | Self::Files => 4096,
+            Self::Surfaces | Self::Files | Self::Feedbacks | Self::Callbacks => 4096,
             Self::Doors => 64,
-            Self::Icons | Self::Sessions => 1024,
+            Self::Icons | Self::Sessions | Self::BufferParams => 1024,
             Self::KibibytesOfIcons => 128 << 10,
             Self::StepsOfRegions => 64 << 10,
         }
