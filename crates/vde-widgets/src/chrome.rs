@@ -106,6 +106,7 @@ pub struct Chrome {
     pressed: Option<Part>,
     corner_of_the_page: Rect,
     has_a_side: bool,
+    name_begins: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -221,11 +222,53 @@ impl Chrome {
         farthest.map_or(0.0, |farthest| window.right() - farthest)
     }
 
+    #[must_use]
+    pub fn over_a_side(mut self, ends: f32, measure: &Measure) -> Self {
+        const WIDEST_RAIL: f32 = 100.0;
+        const MIDDLE_OF_ITS_ICONS: f32 = 30.0;
+        const ITS_NAMES: f32 = 49.0;
+        const NAME_OF_THE_PAGE: f32 = 16.0;
+
+        let begins_beside_it = self.tabs.is_empty() || self.strip.x >= ends - measure.of(2.0);
+        let is_a_rail = ends < measure.of(WIDEST_RAIL);
+        let Some((_, icon)) = self
+            .parts
+            .iter_mut()
+            .find(|(part, _)| *part == Part::Icon)
+            .filter(|_| begins_beside_it)
+        else {
+            return self;
+        };
+
+        let (middle, name) = if is_a_rail {
+            (ends / 2.0, ends + measure.of(NAME_OF_THE_PAGE))
+        } else {
+            (measure.of(MIDDLE_OF_ITS_ICONS), measure.of(ITS_NAMES))
+        };
+
+        icon.x = (middle - icon.width / 2.0).round();
+
+        if self.tabs.is_empty() {
+            let right = self.strip.right();
+            let left = name.round().min(right);
+
+            self.strip = Rect {
+                x: left,
+                width: right - left,
+                ..self.strip
+            };
+        } else {
+            self.name_begins = (!is_a_rail).then(|| name.round());
+        }
+
+        self
+    }
+
     pub fn room_of_the_name(&self) -> Option<Rect> {
         const BESIDE: f32 = 9.0;
 
         let icon = self.part_rect(Part::Icon).filter(|_| self.has_a_side)?;
-        let left = icon.right() + BESIDE;
+        let left = self.name_begins.unwrap_or(icon.right() + BESIDE);
         let room = Rect::new(
             left,
             self.whole.y,
@@ -1793,6 +1836,41 @@ mod tests {
         assert_eq!(first.x, SIDE - 1.0);
         assert_eq!(first.bottom(), beside.whole.bottom());
         assert_eq!(beside.corner_of_the_page.x, first.x);
+    }
+
+    #[test]
+    fn the_icon_and_the_name_stand_over_those_of_the_side_bar() {
+        const SIDE: f32 = 236.0;
+        const RAIL: f32 = 52.0;
+
+        let look = ChromeLook {
+            has_an_icon: true,
+            ..OF_A_PROGRAM
+        };
+        let middle = |chrome: &Chrome| {
+            let icon = chrome.part_rect(Part::Icon).unwrap();
+
+            icon.x + icon.width / 2.0
+        };
+        let mut folds = Folds::default();
+
+        folds.begin_with_the_page(Some(SIDE));
+
+        let tabbed = Chrome::folded(&many(2), WINDOW, &measure(), look, &mut folds)
+            .over_a_side(SIDE, &measure());
+        let titled = Chrome::titled(WINDOW, &measure(), look);
+        let over = |ends| titled.clone().over_a_side(ends, &measure());
+
+        assert_eq!(middle(&tabbed), 30.0);
+        assert_eq!(tabbed.room_of_the_name().unwrap().x, 49.0);
+        assert_eq!(middle(&over(SIDE)), 30.0);
+        assert_eq!(over(SIDE).strip_of_the_title().x, 49.0);
+        assert_eq!(middle(&over(RAIL)), RAIL / 2.0);
+        assert!(over(RAIL).strip_of_the_title().x > RAIL);
+        assert_eq!(
+            over(RAIL).strip_of_the_title().right(),
+            titled.strip_of_the_title().right()
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use vde_toolkit::{
     Area, Element, Ground, Text, Tone, Typing, Way,
-    page_head::{PageHead, Quiet},
+    page_head::{PageHead, Quiet, SEARCH as WIDE_OF_THE_SEARCH, Search},
     widgets::{Icon, Size},
 };
 
@@ -175,17 +175,25 @@ fn search(app: &Tasks) -> Typing<Message> {
     }
 }
 
+fn has_a_search_field(app: &Tasks) -> bool {
+    const LEAST: f32 = 560.0;
+
+    app.can_be_searched() && has_room(app, LEAST)
+}
+
 fn paged(app: &Tasks, head: PageHead<Message>, below: Vec<View>) -> View {
-    let is_sought = app.is_searching || !app.sought.is_empty() || app.log.is_some();
-    let mut column = vec![head.element()];
+    let head = if app.can_be_searched() {
+        head.searched(Search {
+            field: search(app),
+            begins: Message::BeginsToSearch,
+            is_begun: app.is_searching || !app.sought.is_empty(),
+            has_room: has_a_search_field(app),
+        })
+    } else {
+        head
+    };
 
-    if is_folded(app) && is_sought {
-        column.push(Element::around(AROUND, 0.0, Element::Typing(search(app))));
-        column.push(Element::gap(8.0));
-    }
-
-    column.extend(below);
-    Element::stacked(column)
+    Element::stacked([head.element()].into_iter().chain(below).collect())
 }
 
 fn scrolled(key: &str, inner: View) -> View {
@@ -211,9 +219,15 @@ fn act(
 ) -> View {
     const ROOM_FOR_THE_WORDS: f32 = 600.0;
 
+    let taken = if has_a_search_field(app) {
+        WIDE_OF_THE_SEARCH
+    } else {
+        0.0
+    };
+
     Quiet {
         tone,
-        has_words: has_room(app, ROOM_FOR_THE_WORDS),
+        has_words: has_room(app, ROOM_FOR_THE_WORDS + taken),
         ..Quiet::of(key, sign, name, means)
     }
     .element()

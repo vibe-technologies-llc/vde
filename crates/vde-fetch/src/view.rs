@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use vde_toolkit::{
     Dialog, Element, Menus, Tone, Typing, Way,
-    page_head::{PageHead, Quiet, parting},
+    page_head::{PageHead, Quiet, SEARCH as WIDE_OF_THE_SEARCH, Search, parting},
     widgets::{Icon, Size},
 };
 
@@ -91,22 +91,24 @@ fn has_room(app: &FetchApp, needed: f32) -> bool {
     app.size.0 <= 0.0 || app.size.0 - sidebar::wide(app) >= needed * app.grown()
 }
 
+fn has_a_search_field(app: &FetchApp) -> bool {
+    const LEAST: f32 = 580.0;
+
+    has_room(app, LEAST)
+}
+
 fn headed(app: &FetchApp, name: &str, commands: Vec<View>) -> View {
-    let head = PageHead {
+    PageHead {
         name: text(name, Size::Large, Tone::Plain, true),
         ..PageHead::of("", commands)
-    };
-    let is_sought = app.is_searching || !app.search.is_empty();
-    let mut above = vec![head.element()];
-
-    if app.is_narrow() && is_sought {
-        above.extend([
-            Element::around(AROUND, 0.0, Element::Typing(search(app))),
-            Element::gap(8.0),
-        ]);
     }
-
-    Element::stacked(above)
+    .searched(Search {
+        field: search(app),
+        begins: Message::Search,
+        is_begun: app.is_searching || !app.search.is_empty(),
+        has_room: has_a_search_field(app),
+    })
+    .element()
 }
 
 fn search(app: &FetchApp) -> Typing<Message> {
@@ -156,7 +158,7 @@ pub fn name_of_a_group(group: Group) -> &'static str {
 fn commands(app: &FetchApp) -> Vec<View> {
     const ROOM_FOR_THE_WORDS: f32 = 560.0;
 
-    let has_words = has_room(app, ROOM_FOR_THE_WORDS);
+    let has_words = has_room(app, ROOM_FOR_THE_WORDS + WIDE_OF_THE_SEARCH);
     let is_chosen = !app.chosen_downloads().is_empty();
 
     vec![

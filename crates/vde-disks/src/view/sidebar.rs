@@ -21,6 +21,7 @@ use crate::{
 const WITHIN_WHEN_FOLDED: f32 = 6.0;
 const SIGN: f32 = 18.0;
 const BESIDE: f32 = 11.0;
+const BELOW_THE_SEARCH: f32 = 12.0;
 const BESIDE_A_SIGN: f32 = 9.0;
 
 pub fn view(app: &Disks) -> View {
@@ -67,8 +68,11 @@ pub fn view(app: &Disks) -> View {
 
     side(
         (wide, within),
-        above,
-        Element::with_one_mark("disks", inner),
+        Element::stacked(vec![
+            above,
+            Element::gap(BELOW_THE_SEARCH),
+            Element::with_one_mark("disks", inner),
+        ]),
     )
 }
 
@@ -123,7 +127,7 @@ fn opens_an_image(is_folded: bool) -> View {
     } else {
         let words = Element::toned(words::open_an_image(), Tone::Faint);
 
-        (BESIDE, None, Element::apart(12, vec![sign, words]))
+        (BESIDE, None, Element::apart(10, vec![sign, words]))
     };
 
     Area {

@@ -18,6 +18,7 @@ mod files;
 #[cfg(test)]
 mod filmed;
 mod finding;
+mod foot;
 mod glancing;
 mod going;
 mod head;
@@ -51,6 +52,7 @@ mod telling;
 mod timed;
 mod unfolded;
 mod view;
+mod weighing;
 mod words;
 
 use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};

@@ -4,17 +4,17 @@ use vde_faces::Family;
 use vde_toolkit::{
     Area, Drawn, Element, FieldEnd, Ground, Many, Menus, Room as Padding, Text, Tone, Typing, Way,
     Wide,
-    page_head::PageHead,
+    page_head::{PageHead, Search},
     render::Fonts,
     widgets::{Icon, Ink, Number, Rect, SharedText, Size, mixed},
 };
 
 use super::{
     Lettering, Room, View, drawn, effective_sample, frame_head, in_the_middle, opened, page_title,
-    split_missing_pieces, style_count_label,
+    side::SIDE, split_missing_pieces, style_count_label,
 };
 use crate::{
-    app::{FontsApp, Message, SAMPLE_KEY},
+    app::{FontsApp, Message, SAMPLE_KEY, SEARCH_KEY},
     filter::{MAX_DISPLAY_CHARS, SidePage, missing_letters_in, sanitize_text},
     kept::{MAX_SIZE, MIN_SIZE},
     menu, words,
@@ -37,6 +37,13 @@ pub fn page(app: &FontsApp, room: Room) -> View {
         ..PageHead::of(page_title(app.filters.page), vec![size_control(app, room)])
     };
 
+    let head = head.searched(Search {
+        field: search(app),
+        begins: Message::Seeks,
+        is_begun: app.is_searching(),
+        has_room: has_a_search_field(app, room),
+    });
+
     let mut parts = vec![frame_head(room, head), sample_field(app, room)];
     let is_empty = app.filtered.matching.is_empty() && app.filtered.missing.is_empty();
 
@@ -51,6 +58,26 @@ pub fn page(app: &FontsApp, room: Room) -> View {
     }
 
     Element::stacked(parts)
+}
+
+fn has_a_search_field(app: &FontsApp, room: Room) -> bool {
+    const LEAST: f32 = 600.0;
+
+    !room.is_narrow && app.width - app.grown(SIDE) >= app.grown(LEAST)
+}
+
+fn search(app: &FontsApp) -> Typing<Message> {
+    Typing {
+        key: SEARCH_KEY.to_owned(),
+        text: app.filters.query.clone(),
+        unless_typed: words::search_fonts().to_owned(),
+        icon: Some(Icon::Search),
+        takes_the_keys: false,
+        is_wide: true,
+        selects: None,
+        typed: Rc::new(Message::SearchedFonts),
+        entered: Some(Message::ShowsWhatIsFound),
+    }
 }
 
 fn size_control(app: &FontsApp, room: Room) -> View {
@@ -115,7 +142,7 @@ fn sample_field(app: &FontsApp, room: Room) -> View {
         text: app.kept.sample.clone(),
         unless_typed: words::sample_placeholder().to_owned(),
         icon: Some(Icon::Letters),
-        takes_the_keys: !app.is_unfolded && app.filters.query.trim().is_empty(),
+        takes_the_keys: !app.is_unfolded && !app.is_searching(),
         is_wide: true,
         selects: None,
         typed: Rc::new(Message::TypedSample),

@@ -207,7 +207,13 @@ thin rails, and lie flat.
   but that of being chosen or pointed at.
 - **The name of a page** (`PageHead`) is `Large` and bold at the left, with what it is about small and faint after it. Its commands (`Quiet`) stand at the right as a sign and a word without a ground,
   lit only as they are pointed at, what ends or deletes in `danger`. What cannot be done now is faint (`means: None`), and in a narrow window the words go and the signs stay, each with its hint.
-- **Search stands at the top of the sidebar** (`side_search`) and searches the page that is open.
+- **Search stands at the right end of the head of the page** (`PageHead::searched`) when it searches what the page shows: 206 by 34, 16 from the edge, with a cross while there are words in it. Where the
+  page has no room for it, a sign stands there, and the field takes the place of the name once it is pressed. A search that finds what the sidebar itself lists (Settings, Disks, Disk Usage) stays at the
+  top of the sidebar (`side_search`).
+- **The icon and the name in the title bar stand over those of the sidebar** (`Chrome::over_a_side`): the middle of the icon 30 from the edge, the name from 49, as every row below. Over a folded sidebar
+  the icon stands in its middle and the name begins with the name of the page.
+- **What is shown and what is chosen in a folder is told at the foot of the page**, 30 high with small words: how many items and their size, in the accent "12 of 18 selected" with the size once some are
+  chosen, folders included, and the free space at the right.
 - **A graph is soft** (`soft_graph`): a curve of 1.25 through averages, round at its bends and ends, which never goes beyond what was measured and ends 3 before the edge of its frame. Below it lies 22 % of the
   accent that fades to nothing at the foot and at both ends. A small one is 46 by 26 with corners of 6, and slides without changing its shape. A large one has a thin grid and frame.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its

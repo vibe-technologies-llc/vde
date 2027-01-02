@@ -152,7 +152,6 @@ found-count =
     }
 nothing-called = No results for “{ $query }”
 searched-everywhere = All keyrings were searched.
-clear-search = Clear search
 
 locked-title = The keyring is locked
 locked-about = Enter your login password to unlock it.
