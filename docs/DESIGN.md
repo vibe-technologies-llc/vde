@@ -174,6 +174,12 @@ thin rails, and lie flat.
 
 - **A row** is the usual part: an icon, a name, a quiet second line, and one thing at its end (a tick, a number, a switch, a chevron). The whole of it is pressed. A button at its end lies as far
   from the side as from the top, up to 16, also in a row that fills its card. What lies beside words is in the middle of the row, whatever the height of the words.
+- **What is chosen in a list is told beside it** (Keyring): a pane of `bar` at the right, as wide as 296, with the thing's picture at 32, its name in bold over as many lines as it needs,
+  what is done with it as quiet buttons of 28, then facts in rows of 26, then groups under small headings. The list never leaves, and the arrows walk from one to the next. Where there is no room for both,
+  a press opens the same as a page with an arrow back.
+- **Two lines that belong together lie close**: 18 and 16 in a row of a list, and a name over several lines is `Element::CloseProse`. What is read as sentences is `Element::prose`, with more air.
+- **The bar of what scrolls in a sidebar lies in its edge**, so that its rows are as far from the left as from the right, whether they scroll or not.
+- **A list across apps is grouped** under the name of each, small, bold and faint, in a row of 32 with a caret that folds it. Rows of two lines are 48, their picture 24.
 - **A table** has its headings over the edges of their columns, also where a scrollbar takes room beside the rows. Tiles and choices end where the page does.
 - **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow.
 - **How heavy something is** is said by the colour of its number alone (`heat.rs` of `vde-tasks`): `faint` at rest, `text`, `warning`, and bold in `danger` for what slows the computer down. A row has no ground
@@ -251,7 +257,7 @@ thin rails, and lie flat.
   the accent under it that glides along, the others `faint`; a strip over a whole page lies on a hairline. Nothing of this lies on a bar or in a box.
 - **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
   corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
-  the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. An app draws no line of its own there.
+  the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. Between two of them the page is round at both. An app draws no line of its own there.
 - **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands 12 below what is above it and 5 above its rows, the first as well as
   those further down. With larger text its middle stays 20 below. So the first name is in line with the toolbar beside it, and nothing is empty above it. Where a field or a row is the first thing, it stands as far from the top as from the side.
 - **Entries of a sidebar lie close**, 34 each and 46 with a bar below the name. The chosen one is written in the accent on the accent at a fifth, no bolder than the others.

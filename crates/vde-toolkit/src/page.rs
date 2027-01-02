@@ -60,7 +60,7 @@ use vde_words::common;
 use self::{
     afloat::Dropped,
     bars::{LANE, room_left_for_a_bar},
-    framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
+    framed::{FACTS, Lead, ROOMY, SNUG, Sides},
     prompts::keeps_within_its_view,
     switches::{offers_of_a_choice, wide_of_pages},
     table::tall_of_the_heads,
@@ -396,6 +396,7 @@ pub struct Target<M> {
     pub takes: Option<Takes<M>>,
     pub keeps: Option<Keeps<M>>,
     pub opens: Option<M>,
+    pub chosen_by_its_menu: Option<M>,
     pub another: Option<M>,
     pub shuffled: Option<Turned<M, Shuffle>>,
     pub among: Option<Among>,
@@ -514,8 +515,9 @@ struct Pen<'a, 'b, M> {
     is_in_a_block: bool,
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
-    side: Option<SidePane>,
     side_ends: Option<f32>,
+    is_chosen_by_its_menu: bool,
+    sides: Sides,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -791,8 +793,9 @@ impl<M: Clone + 'static> Page<M> {
             is_in_a_block: false,
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
-            side: None,
             side_ends: None,
+            is_chosen_by_its_menu: false,
+            sides: Sides::default(),
             holds: Vec::new(),
             ticks: Vec::new(),
             chosen_spots: Vec::new(),
@@ -810,9 +813,7 @@ impl<M: Clone + 'static> Page<M> {
 
         pen.draw(root, whole, 0);
 
-        if let Some(side) = pen.side.take() {
-            pen.draw_the_edge_of_a_side(side, view);
-        }
+        pen.draw_the_edges_of_the_sides(view);
 
         let side_ends = pen.side_ends;
 
@@ -1006,6 +1007,7 @@ impl<M: Clone + 'static> Page<M> {
             takes: None,
             keeps: None,
             opens: None,
+            chosen_by_its_menu: None,
             another: None,
             shuffled: None,
             among: None,
@@ -1320,7 +1322,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.on.left(rect, &text.text, ink);
             }
 
-            Element::Prose(text) => self.draw_prose(text, rect),
+            Element::Prose(text) => {
+                self.draw_prose(text, line_height(text.size, self.on.measure), rect);
+            }
+
+            Element::CloseProse(text) => {
+                self.draw_prose(text, close_line_height(text.size, self.on.measure), rect);
+            }
+
             Element::Centred(text) => self.draw_centred_prose(text, rect),
             Element::Words(words) => self.draw_name_and_about(words, rect),
             Element::Picture(picture, _) => self.on.picture(rect, picture),
@@ -1660,6 +1669,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     .find(|target| target.who == who)
                 {
                     target.opens = Some(means.clone());
+                }
+            }
+
+            Element::ChosenByItsMenu(means, inner) => {
+                let outer = std::mem::replace(&mut self.is_chosen_by_its_menu, true);
+                let from = self.targets.len();
+
+                self.draw(inner, rect, who);
+                self.is_chosen_by_its_menu = outer;
+
+                if let Some(target) = self.targets.get_mut(from) {
+                    target.chosen_by_its_menu = Some(means.clone());
                 }
             }
 
@@ -2079,7 +2100,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .marked
             .is_some_and(|marked| marked.is_outlined && marked.who == who);
 
-        if is_outlined && self.picks.is_none() {
+        if is_outlined && self.picks.is_none() && !self.is_chosen_by_its_menu {
             let edge = mixed(self.behind, self.on.wear.accent_ink, SEEN_BY);
             let thick = self.on.of(1.5).max(1.0);
 
@@ -2126,6 +2147,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             takes: None,
             keeps: None,
             opens: None,
+            chosen_by_its_menu: None,
             another: None,
             shuffled: None,
             among: None,
@@ -2852,9 +2874,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_prose(&mut self, text: &Text, rect: Rect) {
+    fn draw_prose(&mut self, text: &Text, height: f32, rect: Rect) {
         let ink = self.ink_of(text);
-        let height = line_height(text.size, self.on.measure);
 
         for (place, line) in lines_of_prose(text, rect.width, self.on.measure)
             .iter()
@@ -2935,6 +2956,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             takes: None,
             keeps: None,
             opens: None,
+            chosen_by_its_menu: None,
             another: None,
             shuffled: None,
             among: None,
@@ -4415,6 +4437,12 @@ fn tall_of_its_letters<M>(element: &Element<M>, measure: &Measure) -> f32 {
     }
 }
 
+fn close_line_height(size: Size, measure: &Measure) -> f32 {
+    const CLOSE: f32 = 1.0;
+
+    measure.letters(size).height + measure.of(CLOSE)
+}
+
 fn lines_of_words(words: &Words, measure: &Measure) -> (f32, f32) {
     const CLOSE: f32 = 1.5;
 
@@ -4759,6 +4787,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Takes(_, inner)
         | Element::Keeps(_, inner)
         | Element::OpensWhenHeld(_, inner)
+        | Element::ChosenByItsMenu(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
         | Element::AboutBeside(inner)
@@ -4904,6 +4933,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         }
 
         Element::Prose(_)
+        | Element::CloseProse(_)
         | Element::Centred(_)
         | Element::Words(_)
         | Element::Item(_)
@@ -5005,6 +5035,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Takes(_, inner)
         | Element::Keeps(_, inner)
         | Element::OpensWhenHeld(_, inner)
+        | Element::ChosenByItsMenu(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
         | Element::AboutBeside(inner)
@@ -5144,6 +5175,12 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             let lines = lines_of_prose(text, width, measure);
 
             line_height(text.size, measure) * lines.len() as f32
+        }
+
+        Element::CloseProse(text) => {
+            let lines = lines_of_prose(text, width, measure);
+
+            close_line_height(text.size, measure) * lines.len() as f32
         }
 
         Element::Button(_)
@@ -6585,6 +6622,24 @@ mod tests {
 
         assert!(page(&Element::prose(long, Tone::Plain), 0.0).most > 0.0);
         assert_eq!(page(&Element::prose("word", Tone::Plain), 0.0).most, 0.0);
+    }
+
+    #[test]
+    fn close_prose_has_the_lines_of_prose_with_less_between_them() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let text = Text {
+            text: "word ".repeat(20),
+            ..Text::default()
+        };
+
+        let tall = |element: &Element<u8>| super::tall(element, 200.0, &measure);
+        let (wide, close) = (
+            tall(&Element::Prose(text.clone())),
+            tall(&Element::CloseProse(text)),
+        );
+
+        assert!(close < wide && close > 17.0);
+        assert_eq!(wide / 21.0, close / 18.0);
     }
 
     #[test]

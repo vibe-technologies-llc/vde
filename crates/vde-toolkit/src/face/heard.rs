@@ -746,7 +746,7 @@ impl<A: App> Face<A> {
 
             Act::Focus => self.takes_the_keys_to(who, now),
             Act::Show => self.brings_into_view = Some(who),
-            Act::Menu => self.open_a_menu_at(who),
+            Act::Menu => self.open_a_menu_at(who, now),
 
             Act::Set(wanted) => {
                 if let Deed::Widen(widening) = &deed {
@@ -967,7 +967,7 @@ impl<A: App> Face<A> {
                     .map(|target| target.who);
 
                 if let Some(item) = item {
-                    self.open_a_menu_at(item);
+                    self.open_a_menu_at(item, now);
                 }
             }
 

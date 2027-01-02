@@ -255,7 +255,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.note_words(rect, who, Role::Label, &whole.join(", "));
             }
 
-            Element::Prose(text) | Element::Centred(text) => {
+            Element::Prose(text) | Element::CloseProse(text) | Element::Centred(text) => {
                 self.note_a_text(text, rect, who, Role::Paragraph);
             }
 

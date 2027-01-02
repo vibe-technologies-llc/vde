@@ -11,23 +11,27 @@ use std::{
 use vde_core::{Key, KeyEvent, Modifiers, Secret, Stroke};
 use vde_password::Checker;
 use vde_toolkit::{
-    Offscreen, Wish,
+    App, Offscreen, Wish,
     config::Settings,
-    widgets::{Icon, Measure},
+    widgets::{Icon, Measure, Shape},
 };
 use vde_vault::{
-    By, Bytes, Change, Heed, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Reply,
-    Request, Ring, RingChange, Rule, Stands, Trouble, USUAL, Vault,
+    By, Bytes, Change, Heed, Id, Item, Listed, LocksWithin, OnADay, Outcome, PASSING, Place, Read,
+    Recipe, Reply, Request, Ring, RingChange, Rule, Stands, Trouble, USUAL, Vault,
 };
 use vde_wallets::{Desktop, Wallet, kept_in};
 
 use crate::{
-    app::{Asks, CLIPBOARD_KEEPS, Editing, Keyring, Message, Page, Stage, UNDO_LASTS, Unlocking},
+    app::{
+        Asks, CLIPBOARD_KEEPS, Editing, Keyring, Message, Page, Stage, UNDO_LASTS, Unlocking,
+        row_key,
+    },
     error::{NotBroughtBack, NotBroughtOver, Refusal},
     keeper::{
         Answer, Errand, Hands, InTheWallet, Keeper, Purpose, Reach, Who,
         written_for_the_person_alone,
     },
+    model::{Order, group_of_a_program},
 };
 
 const MAIL_SECRET: &str = "correct-horse-mail";
@@ -111,7 +115,21 @@ impl Window {
     }
 
     fn drawn(&self) -> String {
-        format!("{:?}", self.face.shapes())
+        let written: String = self
+            .face
+            .shapes()
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, .. } if text.chars().count() == 1 => Some(text.to_string()),
+                _ => None,
+            })
+            .collect();
+
+        format!("{:?} {written}", self.face.shapes())
+    }
+
+    fn shows_whole(&self, secret: &str) -> bool {
+        format!("{:?}", self.face.shapes()).contains(secret)
     }
 
     fn reveals(&mut self, place: &Place, value: &str) {
@@ -272,14 +290,39 @@ fn checker_that_takes(right: &str, name: &str) -> (Checker, PathBuf) {
 }
 
 #[test]
-fn the_window_opens_on_the_program_used_first_and_lists_what_it_keeps() {
+fn the_window_opens_on_all_that_is_kept_below_the_names_of_the_apps_with_the_first_chosen() {
     let window = Window::with(listed());
 
     assert_eq!(window.app().stage, Stage::Open);
-    assert_eq!(window.app().page(), Page::Program(THUNDERBIRD.to_owned()));
-    assert_eq!(window.app().rows(), [mail(), calendar(), place("work", 4)]);
+    assert_eq!(window.app().page, Page::All);
+    assert_eq!(
+        window.app().rows(),
+        [mail(), calendar(), place("work", 4), place(USUAL, 3)]
+    );
+    assert_eq!(window.app().in_hand(), Some(mail()));
     assert!(window.drawn().contains("Mail password"));
-    assert!(!window.drawn().contains("Token for github.com"));
+    assert!(window.drawn().contains("Token for github.com"));
+    assert!(window.drawn().contains("Apps with access"));
+}
+
+#[test]
+fn a_group_is_folded_and_what_is_in_hand_stays_in_hand() {
+    let mut window = Window::with(listed());
+    let group = group_of_a_program(THUNDERBIRD);
+
+    window.says(Message::Pressed(calendar()));
+    window.says(Message::FoldsAGroup(group.clone()));
+
+    assert_eq!(window.app().rows(), [place(USUAL, 3)]);
+    assert_eq!(window.app().in_hand(), Some(calendar()));
+
+    window.says(Message::FoldsAGroup(group));
+
+    assert_eq!(window.app().rows().len(), 4);
+
+    window.says(Message::Sorts(Order::Name));
+
+    assert_eq!(window.app().rows()[0], calendar());
 }
 
 #[test]
@@ -291,6 +334,7 @@ fn a_secret_that_is_shown_is_dropped_when_it_is_hidden_or_something_else_is_in_h
 
     assert_eq!(window.errands(), [Errand::Reveals(mail(), Purpose::Show)]);
     assert!(window.drawn().contains(MAIL_SECRET));
+    assert!(!window.shows_whole(MAIL_SECRET));
 
     window.says(Message::Shows(mail()));
 
@@ -303,10 +347,20 @@ fn a_secret_that_is_shown_is_dropped_when_it_is_hidden_or_something_else_is_in_h
     assert!(window.app().shown.is_none());
 
     window.reveals(&calendar(), MAIL_SECRET);
-    window.says(Message::Folds);
+    window.face.app_mut().chosen = vec![mail(), calendar()];
+    window.says(Message::Nothing);
 
     assert!(window.app().shown.is_none());
 
+    window.reveals(&calendar(), MAIL_SECRET);
+
+    assert!(window.app().shown.is_some() && window.app().chosen.is_empty());
+
+    window.says(Message::Searched("github".to_owned()));
+
+    assert!(window.app().shown.is_none());
+
+    window.says(Message::Searched(String::new()));
     window.reveals(&calendar(), MAIL_SECRET);
     window.says(Message::Goes(Page::Lately));
 
@@ -400,8 +454,13 @@ fn a_copied_secret_is_taken_back_after_half_a_minute_or_at_once_when_asked() {
     );
     assert!(window.app().shown.is_none());
     assert!(!window.drawn().contains(MAIL_SECRET));
+    assert!(window.drawn().contains("Removed from the clipboard"));
 
     let until = window.app().clipboard_until.unwrap();
+
+    window.says(Message::Pressed(calendar()));
+
+    assert!(window.drawn().contains("Password copied"));
 
     window.says(Message::Tick(until - Duration::from_secs(1)));
 
@@ -410,7 +469,7 @@ fn a_copied_secret_is_taken_back_after_half_a_minute_or_at_once_when_asked() {
     window.says(Message::Tick(until));
 
     assert_eq!(window.wishes(), [Wish::TakeBackTheSecret]);
-    assert!(window.app().clipboard_until.is_none());
+    assert!(window.app().clipboard_until.is_none() && window.app().copied.is_none());
     assert!(until <= Instant::now() + CLIPBOARD_KEEPS);
 
     copied(&mut window);
@@ -464,13 +523,16 @@ fn what_is_removed_can_be_brought_back_until_the_time_is_over() {
 
     window.says(Message::Removes(vec![calendar()]));
 
-    assert_eq!(window.app().rows(), [mail(), place("work", 4)]);
+    assert_eq!(
+        window.app().rows(),
+        [mail(), place("work", 4), place(USUAL, 3)]
+    );
     assert_eq!(window.errands(), []);
     assert!(window.drawn().contains("“Calendar” deleted"));
 
     window.strikes(Key::Letter('z'), Modifiers::CONTROL);
 
-    assert_eq!(window.app().rows(), [mail(), calendar(), place("work", 4)]);
+    assert_eq!(window.app().rows().len(), 4);
     assert_eq!(window.errands(), []);
 
     window.says(Message::Removes(vec![calendar()]));
@@ -481,7 +543,10 @@ fn what_is_removed_can_be_brought_back_until_the_time_is_over() {
 
     window.answers(Answer::Listed(listed()));
 
-    assert_eq!(window.app().rows(), [mail(), place("work", 4)]);
+    assert_eq!(
+        window.app().rows(),
+        [mail(), place("work", 4), place(USUAL, 3)]
+    );
 
     window.says(Message::Tick(until - Duration::from_secs(1)));
 
@@ -491,7 +556,10 @@ fn what_is_removed_can_be_brought_back_until_the_time_is_over() {
 
     assert_eq!(window.errands(), [forgets(&[calendar()])]);
     assert!(window.app().removal.is_none());
-    assert_eq!(window.app().rows(), [mail(), place("work", 4)]);
+    assert_eq!(
+        window.app().rows(),
+        [mail(), place("work", 4), place(USUAL, 3)]
+    );
 }
 
 #[test]
@@ -523,13 +591,15 @@ fn typing_searches_every_keyring_and_escape_goes_back_a_step_at_a_time() {
     window.strikes(Key::Escape, Modifiers::NONE);
 
     assert_eq!(window.app().query, "");
-    assert_eq!(window.app().rows().len(), 3);
+    assert_eq!(window.app().rows().len(), 4);
 
     window.says(Message::Searched("github".to_owned()));
-    window.says(Message::Unfolds(place(USUAL, 3)));
 
-    assert_eq!(window.app().page(), Page::Program(GH.to_owned()));
-    assert_eq!(window.app().open, Some(place(USUAL, 3)));
+    assert_eq!(window.app().in_hand(), Some(place(USUAL, 3)));
+
+    window.strikes(Key::Escape, Modifiers::NONE);
+
+    assert_eq!(window.app().page, Page::All);
     assert_eq!(window.app().query, "");
 
     window.says(Message::Searched("nothing like this".to_owned()));
@@ -543,18 +613,12 @@ fn typing_searches_every_keyring_and_escape_goes_back_a_step_at_a_time() {
 }
 
 #[test]
-fn the_keyboard_walks_the_list_opens_an_entry_and_reaches_what_can_be_done_with_it() {
+fn the_keyboard_walks_from_one_item_to_the_next_and_reaches_what_can_be_done_with_it() {
     let mut window = Window::with(listed());
 
     window.strikes(Key::Down, Modifiers::NONE);
-    window.strikes(Key::Down, Modifiers::NONE);
 
     assert_eq!(window.app().cursor, Some(calendar()));
-    assert_eq!(window.app().open, None);
-
-    window.strikes(Key::Right, Modifiers::NONE);
-
-    assert_eq!(window.app().open, Some(calendar()));
 
     window.errands();
     window.strikes(Key::Letter('h'), Modifiers::CONTROL);
@@ -571,6 +635,15 @@ fn the_keyboard_walks_the_list_opens_an_entry_and_reaches_what_can_be_done_with_
         [Errand::Reveals(calendar(), Purpose::Copy)]
     );
 
+    window.strikes(Key::Right, Modifiers::NONE);
+    window.strikes(Key::Enter, Modifiers::NONE);
+
+    assert_eq!(
+        window.errands(),
+        [Errand::Reveals(calendar(), Purpose::Copy)]
+    );
+
+    window.strikes(Key::Left, Modifiers::NONE);
     window.strikes(Key::Function(2), Modifiers::NONE);
 
     assert!(matches!(window.app().editing, Some(Editing::Name { .. })));
@@ -578,11 +651,7 @@ fn the_keyboard_walks_the_list_opens_an_entry_and_reaches_what_can_be_done_with_
     window.strikes(Key::Escape, Modifiers::NONE);
 
     assert!(window.app().editing.is_none());
-    assert_eq!(window.app().open, Some(calendar()));
-
-    window.strikes(Key::Left, Modifiers::NONE);
-
-    assert_eq!(window.app().open, None);
+    assert_eq!(window.app().in_hand(), Some(calendar()));
 
     window.strikes(Key::Down, Modifiers::SHIFT);
 
@@ -591,13 +660,186 @@ fn the_keyboard_walks_the_list_opens_an_entry_and_reaches_what_can_be_done_with_
 
     window.strikes(Key::Delete, Modifiers::NONE);
 
-    assert_eq!(window.app().rows(), [mail()]);
+    assert_eq!(window.app().rows(), [mail(), place(USUAL, 3)]);
 
     window.strikes(Key::Letter('l'), Modifiers::CONTROL);
 
     assert_eq!(
         window.errands(),
         [forgets(&[calendar(), place("work", 4)]), Errand::Closes]
+    );
+}
+
+#[test]
+fn every_item_is_reached_by_the_keys_however_far_it_lies_below() {
+    let mut window = Window::with(Listed {
+        rings: vec![Ring {
+            id: USUAL.to_owned(),
+            items: (1..=300)
+                .map(|id| item(id, &format!("Server {id:03}"), GH))
+                .collect(),
+            ..Ring::default()
+        }],
+        ..Listed::default()
+    });
+
+    window.says(Message::Sorts(Order::Name));
+    window.strikes(Key::End, Modifiers::NONE);
+
+    assert_eq!(window.app().in_hand(), Some(place(USUAL, 300)));
+
+    let row = window
+        .face
+        .lies_where(&row_key(&place(USUAL, 300)))
+        .unwrap();
+
+    assert!(row.bottom() <= 660.0, "{row:?}");
+    assert!(!window.drawn().contains("Server 001"));
+
+    window.strikes(Key::Home, Modifiers::NONE);
+
+    assert!(window.drawn().contains("Server 001"));
+}
+
+#[test]
+fn where_there_is_no_room_for_a_pane_an_item_is_a_page_with_a_way_back() {
+    let mut window = Window::with(listed());
+
+    window.face.is_sized(640, 700);
+
+    assert!(!window.drawn().contains("Apps with access"));
+
+    window.says(Message::Pressed(mail()));
+
+    assert!(window.drawn().contains("Apps with access"));
+    assert!(!window.drawn().contains("Token for github.com"));
+
+    window.reveals(&mail(), MAIL_SECRET);
+    window.strikes(Key::Escape, Modifiers::NONE);
+
+    assert!(window.app().shown.is_none());
+    assert!(window.drawn().contains("Token for github.com"));
+
+    window.face.app_mut().chosen = vec![mail(), calendar()];
+    window.says(Message::Nothing);
+
+    assert!(window.drawn().contains("2 selected"));
+    assert!(window.drawn().contains("Move to another keyring"));
+}
+
+#[test]
+fn it_counts_the_minutes_until_it_locks_and_looks_once_they_are_over() {
+    let within = |seconds| Listed {
+        locks_within: Some(LocksWithin { seconds, of: 900 }),
+        ..listed()
+    };
+    let mut window = Window::with(within(719));
+
+    assert!(window.drawn().contains("Locks in 12 min"));
+
+    let turns = window.app().catches_up_at().unwrap();
+    let left = turns.saturating_duration_since(Instant::now());
+
+    assert!((58..=59).contains(&left.as_secs()), "{left:?}");
+
+    window.errands();
+    window.answers(Answer::Listed(within(0)));
+
+    assert!(window.drawn().contains("Locks in 1 min"));
+    assert!(window.app().catches_up_at().unwrap() > Instant::now());
+    assert!(!window.face.app_mut().catches_up());
+
+    window.answers(Answer::Listed(listed()));
+
+    assert_eq!(window.app().catches_up_at(), None);
+    assert!(window.drawn().contains("Unlocked"));
+}
+
+#[test]
+fn an_app_that_is_asked_about_is_marked_in_the_sidebar_even_if_nobody_knew_it() {
+    let mut window = Window::with(Listed {
+        asking: Some("/usr/bin/heron".to_owned()),
+        ..listed()
+    });
+
+    assert!(window.drawn().contains("Heron"));
+    assert!(window.drawn().contains("Asking"));
+
+    window.answers(Answer::Listed(listed()));
+
+    assert!(!window.drawn().contains("Asking"));
+}
+
+#[test]
+fn how_often_an_item_was_read_is_told_for_thirty_days_only_where_it_was_counted() {
+    let mut window = Window::with(listed());
+
+    assert!(!window.drawn().contains("Read in the last 30 days"));
+
+    let today = window.app().times.today();
+    let mut counted = listed();
+
+    counted.rings[0].items[0].by_day = vec![OnADay {
+        day: today,
+        reads: 3,
+        refusals: 1,
+    }];
+    window.answers(Answer::Listed(counted));
+
+    assert!(window.drawn().contains("Read in the last 30 days"));
+}
+
+#[test]
+fn what_an_app_asked_for_is_found_from_its_page_and_leads_to_the_item() {
+    let mut window = Window::with(listed());
+
+    window.says(Message::ShowsWhatItAsked(GH.to_owned()));
+
+    assert_eq!(window.app().page, Page::Lately);
+    assert!(window.drawn().contains("No activity yet"));
+
+    window.says(Message::FiltersByProgram(Some(FIREFOX.to_owned())));
+
+    assert!(window.drawn().contains("Denied by you"));
+
+    window.says(Message::Finds(mail()));
+
+    assert_eq!(window.app().page, Page::All);
+    assert_eq!(window.app().in_hand(), Some(mail()));
+}
+
+#[test]
+fn items_go_into_a_keyring_that_is_made_for_them_once_it_is_there() {
+    let mut window = Window::with(listed());
+
+    window.says(Message::AsksForARing(vec![mail(), calendar()]));
+    window.says(Message::NamedTheNewRing("Club".to_owned()));
+    window.says(Message::MakesTheRing);
+
+    assert_eq!(
+        window.errands(),
+        [Errand::Tells(vec![Request::AddsARing {
+            label: "Club".to_owned()
+        }])]
+    );
+
+    let mut with_the_new_one = listed();
+
+    with_the_new_one.rings.push(Ring {
+        id: "ring9".to_owned(),
+        label: "Club".to_owned(),
+        ..Ring::default()
+    });
+    window.answers(Answer::Listed(with_the_new_one));
+
+    let moves = |place| Request::Changes {
+        place,
+        change: Change::MovesTo("ring9".to_owned()),
+    };
+
+    assert_eq!(
+        window.errands(),
+        [Errand::Tells(vec![moves(mail()), moves(calendar())])]
     );
 }
 
@@ -703,7 +945,7 @@ fn keyrings_are_made_renamed_made_usual_and_removed_only_after_a_question() {
         }])
     };
 
-    window.says(Message::AsksForARing);
+    window.says(Message::AsksForARing(Vec::new()));
     window.says(Message::NamedTheNewRing("  Club ".to_owned()));
     window.says(Message::MakesTheRing);
 
@@ -855,12 +1097,12 @@ fn a_keyring_with_nothing_in_it_says_so() {
         ..Listed::default()
     });
 
-    assert!(window.app().is_empty());
+    assert!(window.app().has_nothing());
     assert!(window.drawn().contains("No saved items"));
 
     window.answers(Answer::Listed(listed()));
 
-    assert!(!window.app().is_empty());
+    assert!(!window.app().has_nothing());
 }
 
 #[test]
@@ -1067,7 +1309,7 @@ fn keys_of_programs_in_a_sandbox_are_listed_and_deleted_only_after_a_question() 
         ..listed()
     });
 
-    window.face.is_sized(1180, 1400);
+    window.face.is_sized(1000, 1400);
     window.says(Message::Goes(Page::Ring(USUAL.to_owned())));
 
     assert!(window.drawn().contains("Keys of sandboxed apps"));
@@ -1086,13 +1328,6 @@ fn keys_of_programs_in_a_sandbox_are_listed_and_deleted_only_after_a_question() 
         }])]
     );
     assert!(!window.drawn().contains("Keys of sandboxed apps"));
-
-    let only_a_key = Window::with(Listed {
-        own: vec![NOTES.to_owned()],
-        ..Listed::default()
-    });
-
-    assert!(!only_a_key.app().is_empty());
 }
 
 #[test]
@@ -1148,7 +1383,7 @@ fn a_program_is_said_to_have_moved_to_one_that_is_known_or_to_a_chosen_file() {
             to: NEW.to_owned(),
         }])]
     );
-    assert_eq!(window.app().page(), Page::Program(NEW.to_owned()));
+    assert_eq!(window.app().page, Page::Program(NEW.to_owned()));
 }
 
 #[test]
@@ -1203,7 +1438,8 @@ fn a_wallet_is_opened_counted_and_brought_over_only_when_it_is_wished() {
         missing: 2,
     })));
 
-    assert!(window.drawn().contains("It contains 3 items."));
+    assert!(window.drawn().contains("2 items will be imported."));
+    assert!(window.drawn().contains("1 item is already in your keyring"));
 
     window.says(Message::TakesTheWalletIn);
     window.says(Message::TakesTheWalletIn);
@@ -1238,13 +1474,13 @@ fn an_older_file_and_another_keyring_are_told_of_above_the_page_until_they_are_s
         ..listed()
     });
 
-    assert!(window.drawn().contains("replaced by an older"));
-    assert!(window.drawn().contains("GNOME Keyring manages"));
+    assert!(window.drawn().contains("replaced by"));
+    assert!(window.drawn().contains("GNOME Keyring"));
 
     window.says(Message::TakesTheHeed);
 
-    assert!(!window.drawn().contains("replaced by an older"));
-    assert!(window.drawn().contains("GNOME Keyring manages"));
+    assert!(!window.drawn().contains("replaced by"));
+    assert!(window.drawn().contains("GNOME Keyring"));
     assert_eq!(
         window.errands(),
         [Errand::Tells(vec![Request::HeedIsTaken])]
@@ -1422,16 +1658,22 @@ fn no_debug_output_shows_a_value() {
 }
 
 #[test]
-fn the_window_narrows_by_moving_the_right_column_under_and_folding_the_sidebar() {
+fn the_window_narrows_by_leaving_out_the_pane_and_then_by_folding_the_sidebar() {
     let mut window = Window::with(listed());
     let is_drawn_at = |window: &mut Window, width: u32| {
-        window.face.is_sized(width, 760);
-        (window.app().width, window.drawn().contains("Apps"))
+        window.face.is_sized(width, 660);
+
+        let drawn = window.drawn();
+
+        (
+            drawn.contains("Apps with access"),
+            drawn.contains("Keyrings"),
+        )
     };
 
-    assert_eq!(is_drawn_at(&mut window, 1180), (1180.0, true));
-    assert_eq!(is_drawn_at(&mut window, 800), (800.0, true));
-    assert_eq!(is_drawn_at(&mut window, 640), (640.0, false));
+    assert_eq!(is_drawn_at(&mut window, 1000), (true, true));
+    assert_eq!(is_drawn_at(&mut window, 780), (false, true));
+    assert_eq!(is_drawn_at(&mut window, 640), (false, false));
 }
 
 #[test]

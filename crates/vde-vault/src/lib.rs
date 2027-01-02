@@ -11,15 +11,15 @@ mod seen;
 
 pub use crate::{
     bytes::Bytes,
-    content::{Content, Heed, May, Outcome, Read, Ring, Rule, UNKNOWN_PROGRAM, USUAL},
+    content::{Content, Heed, May, Moment, Outcome, Read, Ring, Rule, UNKNOWN_PROGRAM, USUAL},
     door::{
-        Change, HandedOver, Line, Listed, PASSING, Place, Reply, Request, RingChange, Stands,
-        Trouble, door, handed_over_at, opened_door,
+        Change, HandedOver, Line, Listed, LocksWithin, PASSING, Place, Reply, Request, RingChange,
+        Stands, Trouble, door, handed_over_at, opened_door,
     },
     error::{Error, Result},
     file::{By, Closed, Vault},
     index::{Index, Known},
-    item::{Attributes, Id, Item},
+    item::{Attributes, Day, Id, Item, OnADay},
     key::{Key, Recipe, fill},
     sealing::{Offer, Sealing},
     seen::Seen,

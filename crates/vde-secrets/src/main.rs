@@ -99,10 +99,10 @@ fn settled(safe: &Mutex<Safe>, settings: &Settings) {
     let mut safe = safe.lock();
 
     LOCKS_WITH_THE_SCREEN.store(settings.keyring.locks_with_the_screen, Ordering::Release);
-    safe.rests_for = match settings.keyring.locks_after {
+    safe.rests(match settings.keyring.locks_after {
         0 => None,
         minutes => Some(Duration::from_secs(u64::from(minutes) * 60)),
-    };
+    });
 
     if let Err(error) = safe.is_told_by_the_settings(settings.keyring.asks) {
         eprintln!("vde-secrets: {error}");
@@ -147,15 +147,16 @@ fn clears_what_was_taken_over(safe: &Mutex<Safe>) {
 
 fn locks_after_a_rest(safe: &Mutex<Safe>) -> ! {
     const LOOKS_EVERY: Duration = Duration::from_secs(60);
+    const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
     loop {
-        thread::sleep(LOOKS_EVERY);
+        let pause = safe.lock().locks_within().unwrap_or(LOOKS_EVERY);
+
+        thread::sleep(pause.clamp(LOOKS_AGAIN_AFTER, LOOKS_EVERY));
 
         let mut safe = safe.lock();
 
-        let has_rested = safe
-            .rests_for
-            .is_some_and(|rests_for| safe.has_rested_for() >= rests_for);
+        let has_rested = safe.locks_within().is_some_and(|left| left.is_zero());
         let done = if has_rested && safe.is_open() {
             safe.closes()
         } else {

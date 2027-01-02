@@ -995,6 +995,7 @@ pub struct Afloat<M> {
 pub enum Element<M> {
     Text(Text),
     Prose(Text),
+    CloseProse(Text),
     Centred(Text),
     Words(Words),
     Picture(Picture, f32),
@@ -1080,6 +1081,7 @@ pub enum Element<M> {
     Takes(Takes<M>, Box<Self>),
     Keeps(Keeps<M>, Box<Self>),
     OpensWhenHeld(M, Box<Self>),
+    ChosenByItsMenu(M, Box<Self>),
     Zooms(Turned<M, Zoom>, Box<Self>),
     Dimmed(Box<Self>),
     AboutBeside(Box<Self>),
@@ -1172,6 +1174,7 @@ impl<M> fmt::Debug for Element<M> {
         match self {
             Self::Text(text) => named("Text", &text.text),
             Self::Prose(text) => named("Prose", &text.text),
+            Self::CloseProse(text) => named("CloseProse", &text.text),
             Self::Centred(text) => named("Centred", &text.text),
             Self::Words(words) => named("Words", &words.name),
             Self::Picture(picture, side) => formatter
@@ -1342,6 +1345,11 @@ impl<M> fmt::Debug for Element<M> {
             Self::OpensWhenHeld(_, inner) => {
                 formatter.debug_tuple("OpensWhenHeld").field(inner).finish()
             }
+
+            Self::ChosenByItsMenu(_, inner) => formatter
+                .debug_tuple("ChosenByItsMenu")
+                .field(inner)
+                .finish(),
 
             Self::Lettered(lettered, inner) => formatter
                 .debug_tuple("Lettered")
@@ -2042,6 +2050,11 @@ impl<M> Element<M> {
     }
 
     #[must_use]
+    pub fn chosen_by_its_menu(self, means: M) -> Self {
+        Self::ChosenByItsMenu(means, Box::new(self))
+    }
+
+    #[must_use]
     pub fn zooms(self, zoomed: impl Fn(Zoom) -> M + 'static) -> Self {
         Self::Zooms(Rc::new(zoomed), Box::new(self))
     }
@@ -2090,6 +2103,7 @@ impl<M> Element<M> {
             | Self::Takes(_, inner)
             | Self::Keeps(_, inner)
             | Self::OpensWhenHeld(_, inner)
+            | Self::ChosenByItsMenu(_, inner)
             | Self::Afloat(inner, _)
             | Self::Dropping(inner, _)
             | Self::Lettered(_, inner)
@@ -2220,6 +2234,7 @@ impl<M> Element<M> {
             | Self::Takes(_, inner)
             | Self::Keeps(_, inner)
             | Self::OpensWhenHeld(_, inner)
+            | Self::ChosenByItsMenu(_, inner)
             | Self::Lettered(_, inner)
             | Self::Zooms(_, inner)
             | Self::Dimmed(inner)

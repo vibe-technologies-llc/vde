@@ -64,6 +64,12 @@ pub struct SidePane {
     pub stands: Stands,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sides {
+    left: Option<SidePane>,
+    right: Option<SidePane>,
+}
+
 pub enum Lead<'a> {
     Nothing,
     Dot(Rgb),
@@ -86,7 +92,42 @@ pub const FACTS: Spacing = Spacing {
     is_ruled: false,
 };
 
+impl Sides {
+    pub const fn keeps(&mut self, side: SidePane) {
+        match side.stands {
+            Stands::Left => self.left = Some(side),
+            Stands::Right => self.right = Some(side),
+        }
+    }
+
+    fn top_between(self, view: Rect, past_the_corner: f32) -> Rect {
+        let begins = self
+            .left
+            .map_or(view.x, |side| side.lies.right() + past_the_corner);
+        let ends = self
+            .right
+            .map_or(view.right(), |side| side.lies.x - past_the_corner);
+
+        Rect {
+            x: begins,
+            width: (ends - begins).max(0.0),
+            ..view
+        }
+    }
+}
+
 impl<M: Clone + 'static> Pen<'_, '_, M> {
+    pub(super) fn draw_the_edges_of_the_sides(&mut self, view: Rect) {
+        let sides = std::mem::take(&mut self.sides);
+        let past_the_corner = self.on.of(CORNER_OF_THE_PAGE).round() - self.on.thin();
+
+        let across = sides.top_between(view, past_the_corner);
+
+        for side in [sides.left, sides.right].into_iter().flatten() {
+            self.draw_the_edge_of_a_side(side, across);
+        }
+    }
+
     pub(super) fn draw_the_frame(&mut self, frame: &Frame<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let mut body = rect;

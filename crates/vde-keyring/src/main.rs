@@ -2,6 +2,9 @@ mod app;
 mod error;
 mod keeper;
 mod looking;
+#[cfg(test)]
+mod measures;
+mod menus;
 mod model;
 mod parts;
 #[cfg(test)]

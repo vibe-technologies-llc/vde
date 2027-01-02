@@ -1895,6 +1895,7 @@ impl<A: App> Face<A> {
 
             (PointerButton::Right, _) => {
                 self.focused = Some(who);
+                self.choose_what_the_menu_is_of(who, now);
 
                 if self.page.holds.contains(&who) {
                     self.open_the_menu_beside(who, false);
@@ -2035,7 +2036,20 @@ impl<A: App> Face<A> {
 
         if self.under().1.is_some_and(|(under, _)| under == who) {
             self.settle(now);
+            self.choose_what_the_menu_is_of(who, now);
             self.open_the_menu_beside(who, false);
+        }
+    }
+
+    pub(super) fn choose_what_the_menu_is_of(&mut self, who: u64, now: Instant) {
+        let means = self
+            .page
+            .of(who)
+            .and_then(|target| target.chosen_by_its_menu.clone());
+
+        if let Some(means) = means {
+            self.say(means, now);
+            self.settle(now);
         }
     }
 

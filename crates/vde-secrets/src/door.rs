@@ -130,9 +130,11 @@ pub fn answer(safe: &mut Safe, request: Request, locks_with_the_screen: fn() -> 
 
         Request::Lists => safe.listed().map(Reply::Listed),
 
-        Request::Reveals(place) => safe
-            .item(&place)
-            .map(|item| Reply::Revealed(item.value.clone())),
+        Request::Reveals(place) => {
+            safe.is_used();
+            safe.item(&place)
+                .map(|item| Reply::Revealed(item.value.clone()))
+        }
 
         Request::Changes { place, change } => changed(safe, &place, change).map(|()| Reply::Done),
         Request::AddsARing { label } => safe.adds_a_ring(&label, false, "").map(|_| Reply::Done),
@@ -155,7 +157,7 @@ pub fn answer(safe: &mut Safe, request: Request, locks_with_the_screen: fn() -> 
             .map(|()| Reply::Done),
 
         Request::ForgetsWhatWasRead => safe
-            .rules(|content| content.lately.clear())
+            .rules(vde_vault::Content::forgets_what_was_read)
             .map(|()| Reply::Done),
 
         Request::AsksBeforeReading(asks) => safe

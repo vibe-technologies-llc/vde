@@ -1,42 +1,63 @@
 mod asking;
+mod list;
 mod pages;
+mod pane;
+mod reads;
 mod shut;
+mod side;
 
-use std::{
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use vde_toolkit::{
-    Area, Element, Ground, Tone, Typing, Way, Wide,
-    widgets::{Icon, Size},
-};
-use vde_vault::{Heed, PASSING};
+use vde_toolkit::{Area, Element, Ground, Room, Tone, widgets::Icon};
+use vde_vault::{Heed, PASSING, Place};
 
 pub use self::asking::dialog;
 use crate::{
-    app::{CLIPBOARD_KEEPS, Keyring, Message, Page, SEARCH, Stage, UNDO_LASTS, seconds_left},
-    model,
+    app::{CLIPBOARD_KEEPS, Keyring, Message, Page, Stage, UNDO_LASTS, seconds_left},
+    model::{self, Group},
     parts::{
-        View, bold, button, dangerous, faint, fill, gap, icon, line, needs_heed, padded, pictured,
-        plain, running_bar, sign_button, signed_button, stacked,
+        View, bold, button, faint, fill, icon, needs_heed, padded, plain, running_bar, stacked,
     },
     words,
 };
 
-const SIDEBAR: f32 = 236.0;
-const FOLDED: f32 = 56.0;
-const WIDEST: f32 = 1000.0;
-const COLUMNS_STACK_BELOW: f32 = 960.0;
+const SIDEBAR: f32 = 206.0;
+const FOLDED: f32 = 52.0;
+const PANE: f32 = 296.0;
+const LIST_LEAST: f32 = 290.0;
 const SIDEBAR_FOLDS_BELOW: f32 = 720.0;
-const PROGRAM_IN_THE_SIDEBAR: f32 = 18.0;
+const INSIDE: f32 = 16.0;
 
-pub fn is_laid_out_differently(before: f32, now: f32) -> bool {
-    (is_stacked(before), is_folded(before)) != (is_stacked(now), is_folded(now))
+pub struct Seen {
+    pub groups: Vec<Group>,
+    pub in_hand: Option<Place>,
 }
 
-pub fn is_stacked(width: f32) -> bool {
-    width > 0.0 && width < COLUMNS_STACK_BELOW
+impl Seen {
+    fn of(app: &Keyring) -> Self {
+        let groups = app.groups();
+
+        Self {
+            in_hand: app.in_hand_among(&groups),
+            groups,
+        }
+    }
+}
+
+fn grown(wide: f32, text_share: f32) -> f32 {
+    const GROWS_BY: f32 = 0.5;
+
+    (wide * (1.0 + (text_share - 1.0).max(0.0) * GROWS_BY)).round()
+}
+
+pub fn is_laid_out_differently(before: f32, now: f32, text_share: f32) -> bool {
+    let laid_out = |width| (has_a_pane(width, text_share), is_folded(width));
+
+    laid_out(before) != laid_out(now)
+}
+
+pub fn has_a_pane(width: f32, text_share: f32) -> bool {
+    width <= 0.0 || width >= grown(SIDEBAR, text_share) + grown(PANE, text_share) + LIST_LEAST
 }
 
 pub fn is_folded(width: f32) -> bool {
@@ -52,323 +73,89 @@ pub fn window(app: &Keyring) -> View {
             has_a_former_password,
         } => shut::locked(app, *has_a_former_password),
         Stage::WillNotOpen(trouble) => shut::will_not_open(*trouble),
-        Stage::Open if app.is_empty() => shut::nothing_kept(app),
         Stage::Open => open(app),
     }
 }
 
 fn open(app: &Keyring) -> View {
-    Element::Several(Way::Joined, vec![sidebar(app), page(app)])
-}
+    let seen = Seen::of(app);
+    let beside = app
+        .has_a_pane()
+        .then(|| pane::beside_the_list(app, seen.in_hand.as_ref(), grown(PANE, app.text_share)))
+        .flatten();
 
-fn page(app: &Keyring) -> View {
-    let (key, content) = if app.is_searching() {
-        ("search".to_owned(), pages::search(app))
-    } else {
-        match app.page() {
-            Page::Program(program) => (format!("program:{program}"), pages::program(app, &program)),
-            Page::Ring(ring) => (format!("ring:{ring}"), pages::ring(app, &ring)),
-            Page::Lately => ("lately".to_owned(), pages::lately(app)),
-        }
-    };
-    let place = place_in_the_sidebar(app);
-    let content = if is_folded(app.width) {
-        Element::column(vec![search_field(app), content])
-    } else {
-        content
-    };
-    let mut above = heeds(app);
-
-    let content = if above.is_empty() {
-        content
-    } else {
-        above.extend([gap(6.0), content]);
-        Element::column(above)
-    };
-    let around = if is_stacked(app.width) {
-        (16.0, 16.0)
-    } else {
-        (28.0, 20.0)
-    };
-
-    let scrolled = Element::scrolled(
-        format!("page:{key}"),
-        Element::around(
-            around.0,
-            around.1,
-            Element::page_as_wide_as(WIDEST, content),
-        ),
-    );
-    let mut all = vec![scrolled];
-    let strips = strips(app);
-
-    if !strips.is_empty() {
-        all.push(Element::around(around.0, 10.0, Element::column(strips)));
-    }
-
-    fill(
-        "page",
-        Element::entry_of("pages", (place, key), stacked(all)),
+    Element::joined(
+        [side::bar(app), page(app, &seen)]
+            .into_iter()
+            .chain(beside)
+            .collect(),
     )
 }
 
+fn page(app: &Keyring, seen: &Seen) -> View {
+    let key = if app.is_searching() {
+        "search".to_owned()
+    } else {
+        format!("{:?}", app.page)
+    };
+    let deeper = seen
+        .in_hand
+        .as_ref()
+        .filter(|_| app.is_deep && !app.has_a_pane());
+    let content = match deeper {
+        Some(place) => pane::as_a_page(app, place),
+        None => pages::shown(app, seen),
+    };
+
+    let strip = Element::tab_of(
+        "depth",
+        (
+            usize::from(deeper.is_some()),
+            format!("{key} {}", deeper.is_some()),
+        ),
+        content,
+    );
+    let entry = Element::entry_of("pages", (place_in_the_sidebar(app), key), strip);
+    let strips = strips(app, seen);
+    let mut all = vec![fill("page-itself", entry)];
+
+    if !strips.is_empty() {
+        all.push(Element::around(INSIDE, 10.0, Element::column(strips)));
+    }
+
+    fill("page", stacked(all))
+}
+
 fn place_in_the_sidebar(app: &Keyring) -> usize {
+    const BEFORE_THE_APPS: usize = 2;
+
     let programs = model::programs(&app.listed, &app.gone);
     let rings = &app.listed.rings;
 
-    match app.page() {
-        Page::Program(shown) => programs
-            .iter()
-            .position(|program| program.id == shown)
-            .unwrap_or_default(),
+    match &app.page {
+        Page::All => 0,
+        Page::Lately => 1,
 
-        Page::Ring(shown) => {
-            let place = rings.iter().position(|ring| ring.id == shown);
+        Page::Program(shown) => {
+            let place = programs.iter().position(|program| program.id == *shown);
 
-            programs.len() + place.unwrap_or_default()
+            BEFORE_THE_APPS + place.unwrap_or_default()
         }
 
-        Page::Lately => programs.len() + rings.len(),
+        Page::Ring(shown) => {
+            let place = rings.iter().position(|ring| ring.id == *shown);
+
+            BEFORE_THE_APPS + programs.len() + place.unwrap_or_default()
+        }
     }
 }
 
-fn search_field(app: &Keyring) -> View {
-    let entered = app
-        .is_searching()
-        .then(|| app.rows().into_iter().next())
-        .flatten()
-        .map_or(Message::Nothing, Message::Unfolds);
-    let field = Element::Typing(Typing {
-        key: SEARCH.to_owned(),
-        text: app.query.clone(),
-        unless_typed: words::search_the_keyring().to_owned(),
-        icon: Some(Icon::Search),
-        takes_the_keys: false,
-        is_wide: true,
-        selects: None,
-        typed: Rc::new(Message::Searched),
-        entered: Some(entered),
-    });
-
-    if app.query.is_empty() {
-        return field;
-    }
-
-    Element::row(vec![
-        fill("search-field", field),
-        sign_button(
-            Icon::Close,
-            words::clear_search(),
-            Message::Searched(String::new()),
-        ),
-    ])
-}
-
-struct Side {
-    key: String,
-    sign: View,
-    name: String,
-    count: Option<usize>,
-    is_chosen: bool,
-    means: Message,
-}
-
-fn side_row(app: &Keyring, side: Side, menu: Option<vde_toolkit::Menus<Message>>) -> View {
-    let Side {
-        key,
-        sign,
-        name,
-        count,
-        is_chosen,
-        means,
-    } = side;
-    let is_folded = is_folded(app.width);
-
-    let inner = if is_folded {
-        Element::middle(sign)
+fn sign_of_a_ring(ring: &str) -> Icon {
+    if ring == PASSING {
+        Icon::Hourglass
     } else {
-        let text = if is_chosen {
-            Element::Text(vde_toolkit::Text {
-                text: name.clone(),
-                size: Size::Plain,
-                tone: Tone::Accent,
-                is_bold: true,
-            })
-        } else {
-            plain(name.clone())
-        };
-        let mut all = vec![sign, fill(format!("{key}:name"), text)];
-
-        all.extend(
-            count
-                .filter(|count| *count > 0)
-                .map(|count| faint(vde_words::numbers().whole(count as u64))),
-        );
-        Element::row(all)
-    };
-
-    Area {
-        around: (8.0, 0.0),
-        least: 34.0,
-        is_chosen,
-        means: Some(means),
-        menu,
-        told: Some(name),
-        ..Area::of(key, inner)
+        Icon::Key
     }
-    .into()
-}
-
-fn wide_of_the_sidebar(text_share: f32) -> f32 {
-    const GROWS_BY: f32 = 0.5;
-
-    SIDEBAR * (1.0 + (text_share - 1.0).max(0.0) * GROWS_BY)
-}
-
-fn sidebar(app: &Keyring) -> View {
-    let shown = (!app.is_searching()).then(|| app.page());
-    let is_folded = is_folded(app.width);
-    let mut list = Vec::new();
-
-    if !is_folded {
-        list.push(padded(
-            "programs-heading",
-            (8.0, 0.0),
-            28.0,
-            Element::label(words::programs()),
-        ));
-    }
-
-    for program in model::programs(&app.listed, &app.gone) {
-        let is_chosen = shown.as_ref() == Some(&Page::Program(program.id.clone()));
-
-        list.push(side_row(
-            app,
-            Side {
-                key: format!("side:program:{}", program.id),
-                sign: pictured(
-                    app.faces.small(&program.id),
-                    Icon::Window,
-                    PROGRAM_IN_THE_SIDEBAR,
-                ),
-                name: app.faces.called(&program.id),
-                count: Some(program.keeps),
-                is_chosen,
-                means: Message::Goes(Page::Program(program.id.clone())),
-            },
-            None,
-        ));
-    }
-
-    if is_folded {
-        list.push(gap(4.0));
-        list.push(line());
-        list.push(gap(4.0));
-    } else {
-        list.push(gap(6.0));
-        list.push(padded(
-            "keyrings-heading",
-            (8.0, 0.0),
-            0.0,
-            Element::row(vec![
-                fill("keyrings-name", Element::label(words::keyrings())),
-                sign_button(Icon::Plus, words::new_keyring(), Message::AsksForARing),
-            ]),
-        ));
-    }
-
-    for ring in &app.listed.rings {
-        let is_chosen = shown.as_ref() == Some(&Page::Ring(ring.id.clone()));
-        let sign = if ring.id == PASSING {
-            Icon::Hourglass
-        } else {
-            Icon::Key
-        };
-        let tone = if is_chosen { Tone::Accent } else { Tone::Plain };
-        let menu = (ring.id != PASSING).then(|| {
-            let entries = app.ring_menu(&ring.id);
-
-            Rc::new(move || entries.clone()) as vde_toolkit::Menus<Message>
-        });
-        let count = ring
-            .items
-            .iter()
-            .filter(|item| {
-                !app.gone
-                    .iter()
-                    .any(|gone| gone.ring == ring.id && gone.item == item.id)
-            })
-            .count();
-
-        list.push(side_row(
-            app,
-            Side {
-                key: format!("side:ring:{}", ring.id),
-                sign: icon(sign, PROGRAM_IN_THE_SIDEBAR, tone),
-                name: app.called_ring(&ring.id),
-                count: Some(count),
-                is_chosen,
-                means: Message::Goes(Page::Ring(ring.id.clone())),
-            },
-            menu,
-        ));
-    }
-
-    if is_folded {
-        list.push(Element::row(vec![
-            Element::Spread,
-            sign_button(Icon::Plus, words::new_keyring(), Message::AsksForARing),
-            Element::Spread,
-        ]));
-    }
-
-    let is_lately = shown.as_ref() == Some(&Page::Lately);
-    let lately = side_row(
-        app,
-        Side {
-            key: "side:lately".to_owned(),
-            sign: icon(
-                Icon::History,
-                PROGRAM_IN_THE_SIDEBAR,
-                if is_lately { Tone::Accent } else { Tone::Plain },
-            ),
-            name: words::lately().to_owned(),
-            count: None,
-            is_chosen: is_lately,
-            means: Message::Goes(Page::Lately),
-        },
-        None,
-    );
-    let mut column = Vec::new();
-
-    if !is_folded {
-        column.push(search_field(app));
-        column.push(gap(10.0));
-    }
-
-    column.push(Element::scrolled(
-        "sidebar",
-        Element::Several(Way::Close, list),
-    ));
-    column.push(gap(6.0));
-    column.push(line());
-    column.push(gap(6.0));
-    column.push(lately);
-
-    Area {
-        ground: Ground::Bar,
-        wide: Wide::Fixed(if is_folded {
-            FOLDED
-        } else {
-            wide_of_the_sidebar(app.text_share)
-        }),
-        around: (if is_folded { 8.0 } else { 10.0 }, 10.0),
-        ..Area::of(
-            "sidebar-ground",
-            Element::with_one_mark("pages", stacked(column)),
-        )
-    }
-    .into()
 }
 
 fn strip(key: &str, row: Vec<View>, runs_until: Option<(Instant, Duration)>) -> View {
@@ -379,7 +166,16 @@ fn strip(key: &str, row: Vec<View>, runs_until: Option<(Instant, Duration)>) -> 
         Element::row(row),
     )];
 
-    all.extend(runs_until.map(|(until, whole)| running_bar(until, whole)));
+    all.extend(runs_until.map(|(until, whole)| {
+        let within_the_line = Room {
+            before: 12.0,
+            after: 12.0,
+            above: 0.0,
+            below: 6.0,
+        };
+
+        Element::with_room(within_the_line, running_bar(until, whole))
+    }));
 
     Area {
         ground: Ground::Strip,
@@ -410,35 +206,28 @@ pub fn heeds(app: &Keyring) -> Vec<View> {
     of_the_file.into_iter().chain(of_another).collect()
 }
 
-fn strips(app: &Keyring) -> Vec<View> {
+fn strips(app: &Keyring, seen: &Seen) -> Vec<View> {
     let now = Instant::now();
+    let has_a_pane = app.has_a_pane();
+    let is_seen = |place: &Place| {
+        seen.in_hand.as_ref() == Some(place) && app.chosen.is_empty() && (has_a_pane || app.is_deep)
+    };
     let mut all = Vec::new();
 
-    if !app.chosen.is_empty() {
+    if !has_a_pane && !app.chosen.is_empty() {
         let mut row = vec![
             bold(words::chosen_count(app.chosen.len() as u64)),
             Element::Spread,
         ];
 
-        if !app.rings_to_move_to(&app.chosen).is_empty() {
-            row.push(signed_button(
-                Icon::Exchange,
-                words::move_to_another_keyring(),
-                Message::OffersToMove(app.chosen.clone()),
-                false,
-            ));
-        }
-
-        row.push(dangerous(
-            "remove-chosen",
-            Icon::Trash,
-            words::remove(),
-            Message::Removes(app.chosen.clone()),
-        ));
+        row.extend(pane::moves_and_removes(app));
         all.push(strip("chosen-strip", row, None));
     }
 
-    if let Some(until) = app.clipboard_until {
+    if let Some(until) = app
+        .clipboard_until
+        .filter(|_| !app.copied.as_ref().is_some_and(is_seen))
+    {
         let row = vec![
             icon(Icon::Check, 14.0, Tone::Success),
             plain(words::secret_copied()),

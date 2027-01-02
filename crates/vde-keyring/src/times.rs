@@ -1,5 +1,10 @@
-use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{
+    Timestamp, ToSpan, ZonedDateTime,
+    civil::{Date, Time},
+    tz::TimeZone,
+};
 use vde_dates::Dates;
+use vde_vault::Day as Counted;
 use vde_words::common;
 
 use crate::words;
@@ -47,8 +52,12 @@ impl Times {
         }
     }
 
-    fn short(&self, date: Date) -> String {
-        if date.year() == self.now.year() {
+    pub fn short(&self, date: Date) -> String {
+        const HALF_A_YEAR: i64 = 183 * 24;
+
+        let ago = self.now.date().duration_since(date).as_hours();
+
+        if date.year() == self.now.year() || (0..=HALF_A_YEAR).contains(&ago) {
             self.dates.day_and_month_in_short(date)
         } else {
             self.dates.date_in_short(date)
@@ -63,15 +72,19 @@ impl Times {
         self.dates.time(self.zoned(at).time())
     }
 
-    pub fn when(&self, at: u64) -> String {
-        let time = self.clock(at);
-        let date = self.date(at);
+    pub fn widest_clock(&self) -> f32 {
+        const A_LETTER: f32 = 7.6;
+        const LATE: Time = Time::constant(22, 58, 0, 0);
 
-        match self.day_of(date) {
-            Day::Today => words::today_at(time),
-            Day::Yesterday => words::yesterday_at(time),
-            Day::Other(date) => words::day_at(self.short(date), time),
-        }
+        self.dates.time(LATE).chars().count() as f32 * A_LETTER
+    }
+
+    pub fn today(&self) -> Counted {
+        const HOURS_OF_A_DAY: i64 = 24;
+
+        let since = self.now.date().duration_since(date_of(Counted(0)));
+
+        Counted(u32::try_from(since.as_hours() / HOURS_OF_A_DAY).unwrap_or_default())
     }
 
     pub fn read_line(&self, at: Option<u64>) -> String {
@@ -83,17 +96,7 @@ impl Times {
         match self.day_of(self.date(at)) {
             Day::Today => words::read_today(time),
             Day::Yesterday => words::read_yesterday(time),
-            Day::Other(date) => words::read_at(words::day_at(self.short(date), time)),
-        }
-    }
-
-    pub fn with_a_comma(&self, at: u64) -> String {
-        let time = self.clock(at);
-
-        match self.day_of(self.date(at)) {
-            Day::Today => words::today_comma(time),
-            Day::Yesterday => words::yesterday_comma(time),
-            Day::Other(date) => words::day_comma(self.short(date), time),
+            Day::Other(date) => words::read_at(self.short(date), time),
         }
     }
 
@@ -111,11 +114,15 @@ impl Times {
     }
 }
 
+pub fn date_of(day: Counted) -> Date {
+    Date::constant(1970, 1, 1).saturating_add(i64::from(day.0).days())
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::{Timestamp, tz::TimeZone};
 
-    use super::Times;
+    use super::{Times, date_of};
 
     #[test]
     fn what_happened_today_yesterday_and_longer_ago_is_told_apart() {
@@ -128,11 +135,16 @@ mod tests {
 
         assert_eq!(
             times.read_line(Some(at("2026-08-14T09:14:00Z"))),
-            "Last read today at 09:14"
+            "Read today, 09:14"
         );
-        assert_eq!(times.when(at("2026-08-13T16:30:00Z")), "yesterday at 16:30");
+        assert_eq!(
+            times.read_line(Some(at("2026-07-06T16:30:00Z"))),
+            "Read 6 Jul, 16:30"
+        );
+        assert_eq!(date_of(times.today()), times.now.date());
         assert_eq!(times.day(at("2026-07-06T16:30:00Z")), "6 Jul");
         assert_eq!(times.day(at("2025-01-03T16:30:00Z")), "3 Jan 2025");
+        assert_eq!(times.day(at("2026-02-16T16:30:00Z")), "16 Feb");
         assert_eq!(times.read_line(None), "Never read");
     }
 }
