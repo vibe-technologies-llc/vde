@@ -1,12 +1,14 @@
 //! Types and routines used to manipulate arguments from the wire format
 
-use std::collections::VecDeque;
-use std::ffi::CStr;
-use std::os::unix::io::{BorrowedFd, OwnedFd, RawFd};
-
-use crate::protocol::{Argument, ArgumentType, Message};
+use std::{
+    collections::VecDeque,
+    ffi::CStr,
+    os::unix::io::{BorrowedFd, OwnedFd, RawFd},
+};
 
 use smallvec::SmallVec;
+
+use crate::protocol::{Argument, ArgumentType, Message};
 
 /// Error generated when trying to serialize a message into buffers
 #[derive(Debug)]
@@ -26,6 +28,7 @@ impl std::fmt::Display for MessageWriteError {
             Self::BufferTooSmall => {
                 f.write_str("The provided buffer is too small to hold message content.")
             }
+
             Self::DupFdFailed(e) => {
                 write!(
                     f,
@@ -37,7 +40,7 @@ impl std::fmt::Display for MessageWriteError {
 }
 
 /// Error generated when trying to deserialize a message from buffers
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub enum MessageParseError {
     /// The message references a FD but the buffer FD is empty
     MissingFD,
@@ -56,6 +59,7 @@ impl std::fmt::Display for MessageParseError {
             Self::MissingFD => {
                 f.write_str("The message references a FD but the buffer FD is empty.")
             }
+
             Self::MissingData => f.write_str("More data is needed to deserialize the message"),
             Self::Malformed => f.write_str("The message is malformed and cannot be parsed"),
         }
@@ -77,6 +81,7 @@ pub fn write_to_buffers(
     fn write_buf(u: u32, payload: &mut [u8]) -> Result<&mut [u8], MessageWriteError> {
         if payload.len() >= 4 {
             let (head, tail) = payload.split_at_mut(4);
+
             head.copy_from_slice(&u.to_ne_bytes());
             Ok(tail)
         } else {
@@ -100,11 +105,13 @@ pub fn write_to_buffers(
         }
 
         let (buffer_slice, rest) = payload.split_at_mut(len);
+
         buffer_slice[..array.len()].copy_from_slice(array);
         Ok(rest)
     }
 
     let free_size = payload.len();
+
     if free_size < 2 * 4 {
         return Err(MessageWriteError::BufferTooSmall);
     }
@@ -122,10 +129,12 @@ pub fn write_to_buffers(
             Argument::Object(o) => write_buf(o, payload)?,
             Argument::NewId(n) => write_buf(n, payload)?,
             Argument::Array(ref a) => write_array_to_payload(a, payload)?,
+
             Argument::Fd(fd) => {
                 let dup_fd = unsafe { BorrowedFd::borrow_raw(fd) }
                     .try_clone_to_owned()
                     .map_err(MessageWriteError::DupFdFailed)?;
+
                 fds.push(dup_fd);
                 payload
             }
@@ -133,6 +142,7 @@ pub fn write_to_buffers(
     }
 
     let wrote_size = free_size - payload.len();
+
     header[..4].copy_from_slice(&msg.sender_id.to_ne_bytes());
     header[4..]
         .copy_from_slice(&(((wrote_size as u32) << 16) | u32::from(msg.opcode)).to_ne_bytes());
@@ -158,6 +168,7 @@ pub fn parse_message<'a>(
         payload: &[u8],
     ) -> Result<(&[u8], &[u8]), MessageParseError> {
         let len = next_multiple_of(array_len, 4);
+
         if len > payload.len() {
             return Err(MessageParseError::MissingData);
         }
@@ -179,12 +190,17 @@ pub fn parse_message<'a>(
         return Err(MessageParseError::MissingData);
     }
 
-    let fd_len = signature.iter().filter(|x| matches!(x, ArgumentType::Fd)).count();
+    let fd_len = signature
+        .iter()
+        .filter(|x| matches!(x, ArgumentType::Fd))
+        .count();
+
     if fd_len > fds.len() {
         return Err(MessageParseError::MissingFD);
     }
 
     let (mut payload, rest) = raw.split_at(len);
+
     payload = &payload[2 * 4..];
 
     let arguments = signature
@@ -200,10 +216,12 @@ pub fn parse_message<'a>(
             } else if payload.len() >= 4 {
                 let (front, mut tail) = payload.split_at(4);
                 let front = u32::from_ne_bytes(front.try_into().unwrap());
+
                 let arg = match *argtype {
                     ArgumentType::Int => Ok(Argument::Int(front as i32)),
                     ArgumentType::Uint => Ok(Argument::Uint(front)),
                     ArgumentType::Fixed => Ok(Argument::Fixed(front as i32)),
+
                     ArgumentType::Str(_) => {
                         read_array_from_payload(front as usize, tail).and_then(|(v, rest)| {
                             tail = rest;
@@ -217,16 +235,20 @@ pub fn parse_message<'a>(
                             }
                         })
                     }
+
                     ArgumentType::Object(_) => Ok(Argument::Object(front)),
                     ArgumentType::NewId => Ok(Argument::NewId(front)),
+
                     ArgumentType::Array => {
                         read_array_from_payload(front as usize, tail).map(|(v, rest)| {
                             tail = rest;
                             Argument::Array(Box::new(v.into()))
                         })
                     }
+
                     ArgumentType::Fd => unreachable!(),
                 };
+
                 payload = tail;
                 arg
             } else {
@@ -235,7 +257,11 @@ pub fn parse_message<'a>(
         })
         .collect::<Result<SmallVec<_>, MessageParseError>>()?;
 
-    let msg = Message { sender_id, opcode, args: arguments };
+    let msg = Message {
+        sender_id,
+        opcode,
+        args: arguments,
+    };
     Ok((msg, rest))
 }
 
@@ -249,10 +275,12 @@ fn next_multiple_of(lhs: usize, rhs: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::{ffi::CString, os::unix::io::IntoRawFd};
+
+    use smallvec::smallvec;
+
     use super::*;
     use crate::protocol::AllowNull;
-    use smallvec::smallvec;
-    use std::{ffi::CString, os::unix::io::IntoRawFd};
 
     #[test]
     fn into_from_raw_cycle() {
@@ -265,7 +293,9 @@ mod tests {
             args: smallvec![
                 Argument::Uint(3),
                 Argument::Fixed(-89),
-                Argument::Str(Some(Box::new(CString::new(&b"I like trains!"[..]).unwrap()))),
+                Argument::Str(Some(Box::new(
+                    CString::new(&b"I like trains!"[..]).unwrap()
+                ))),
                 Argument::Array(vec![1, 2, 3, 4, 5, 6, 7, 8, 9].into()),
                 Argument::Object(88),
                 Argument::NewId(56),
@@ -276,6 +306,7 @@ mod tests {
         write_to_buffers(&msg, &mut bytes_buffer[..], &mut fd_buffer).unwrap();
         // read them back
         let mut fd_buffer = VecDeque::from(fd_buffer);
+
         let (rebuilt, _) = parse_message(
             &bytes_buffer[..],
             &[
@@ -290,6 +321,7 @@ mod tests {
             &mut fd_buffer,
         )
         .unwrap();
+
         assert_eq!(rebuilt.map_fd(IntoRawFd::into_raw_fd), msg);
     }
 }

@@ -75,7 +75,11 @@ pub static WL_REGISTRY_INTERFACE: Interface = Interface {
             name: "global",
             since: 1,
             is_destructor: false,
-            signature: &[ArgumentType::Uint, ArgumentType::Str(AllowNull::No), ArgumentType::Uint],
+            signature: &[
+                ArgumentType::Uint,
+                ArgumentType::Str(AllowNull::No),
+                ArgumentType::Uint,
+            ],
             child_interface: None,
             arg_interfaces: &[],
         },

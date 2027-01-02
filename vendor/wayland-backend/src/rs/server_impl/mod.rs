@@ -1,7 +1,6 @@
 //! Server-side rust implementation of a Wayland protocol backend
 
-use std::os::unix::io::OwnedFd;
-use std::{fmt, sync::Arc};
+use std::{fmt, os::unix::io::OwnedFd, sync::Arc};
 
 use crate::protocol::{same_interface, Interface, Message};
 
@@ -10,11 +9,11 @@ mod common_poll;
 mod handle;
 mod registry;
 
-pub use crate::types::server::Credentials;
 pub use common_poll::InnerBackend;
 pub use handle::{InnerHandle, WeakInnerHandle};
 
 use super::server::*;
+pub use crate::types::server::Credentials;
 
 #[derive(Clone)]
 pub struct InnerObjectId {
@@ -45,7 +44,11 @@ impl InnerObjectId {
 impl fmt::Display for InnerObjectId {
     #[cfg_attr(unstable_coverage, coverage(off))]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}@{}[{}]", self.interface.name, self.id, self.client_id.id)
+        write!(
+            f,
+            "{}@{}[{}]",
+            self.interface.name, self.id, self.client_id.id
+        )
     }
 }
 
@@ -76,7 +79,7 @@ impl std::hash::Hash for InnerObjectId {
 }
 
 /// An id of a client connected to the server.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct InnerClientId {
     id: u32,
     serial: u32,
@@ -88,12 +91,15 @@ impl InnerClientId {
     }
 
     fn from_u64(t: u64) -> Self {
-        Self { id: (t >> 32) as u32, serial: t as u32 }
+        Self {
+            id: (t >> 32) as u32,
+            serial: t as u32,
+        }
     }
 }
 
 /// The ID of a global
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct InnerGlobalId {
     id: u32,
     serial: u32,
@@ -108,7 +114,10 @@ pub(crate) struct Data<D: 'static> {
 impl<D> Clone for Data<D> {
     #[cfg_attr(unstable_coverage, coverage(off))]
     fn clone(&self) -> Self {
-        Self { user_data: self.user_data.clone(), serial: self.serial }
+        Self {
+            user_data: self.user_data.clone(),
+            serial: self.serial,
+        }
     }
 }
 

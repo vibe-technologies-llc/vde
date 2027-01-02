@@ -26,7 +26,13 @@ pub fn print_dispatched_message<Id: Display, Fd: AsRawFd>(
     // Add timestamp to output.
     print_timestamp();
 
-    eprint!(" <- {}@{}.{}, ({})", interface, id, msg_name, DisplaySlice(args));
+    eprint!(
+        " <- {}@{}.{}, ({})",
+        interface,
+        id,
+        msg_name,
+        DisplaySlice(args)
+    );
 
     // Add a new line.
     eprintln!();
@@ -50,7 +56,13 @@ pub fn print_send_message<Id: Display, Fd: AsRawFd>(
         eprint!("[discarded]");
     }
 
-    eprint!(" -> {}@{}.{}({})", interface, id, msg_name, DisplaySlice(args));
+    eprint!(
+        " -> {}@{}.{}({})",
+        interface,
+        id,
+        msg_name,
+        DisplaySlice(args)
+    );
 
     // Add a new line.
     eprintln!();
@@ -62,9 +74,11 @@ impl<D: Display> Display for DisplaySlice<'_, D> {
     #[cfg_attr(unstable_coverage, coverage(off))]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut it = self.0.iter();
+
         if let Some(val) = it.next() {
             write!(f, "{val}")?;
         }
+
         for val in it {
             write!(f, ", {val}")?;
         }

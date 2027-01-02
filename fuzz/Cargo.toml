@@ -74,7 +74,11 @@ doc = false
 bench = false
 
 [dependencies]
-jiff = { version = "1.2.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = {
+    version = "1.2.0",
+    default-features = false,
+    features = ["std", "tz-system", "tzdb-zoneinfo"]
+}
 libfuzzer-sys = "0.4.13"
 vde-faces = { version = "0.1.0", path = "../crates/vde-faces" }
 vde-fetching = { version = "0.1.0", path = "../crates/vde-fetching", features = ["fuzzing"] }

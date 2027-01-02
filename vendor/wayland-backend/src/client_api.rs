@@ -1,3 +1,5 @@
+#[cfg(doc)]
+use std::io::ErrorKind::WouldBlock;
 use std::{
     any::Any,
     fmt,
@@ -8,13 +10,8 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(doc)]
-use std::io::ErrorKind::WouldBlock;
-
-use crate::protocol::{Interface, Message, ObjectInfo};
-
 use super::client_impl;
-
+use crate::protocol::{Interface, Message, ObjectInfo};
 pub use crate::types::client::{InvalidId, NoWaylandLib, WaylandError};
 
 /// A trait representing your data associated to an object
@@ -71,7 +68,7 @@ downcast_rs::impl_downcast!(sync ObjectData);
 /// represent is destroyed. As such even though the Wayland protocol reuses IDs, you can confidently compare
 /// two `ObjectId` for equality, they will only compare as equal if they both represent the same protocol
 /// object.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct ObjectId {
     pub(crate) id: client_impl::InnerObjectId,
 }
@@ -171,7 +168,9 @@ impl Backend {
 
     /// Get a [`WeakBackend`] from this backend
     pub fn downgrade(&self) -> WeakBackend {
-        WeakBackend { inner: self.backend.downgrade() }
+        WeakBackend {
+            inner: self.backend.downgrade(),
+        }
     }
 
     /// Flush all pending outgoing requests to the server

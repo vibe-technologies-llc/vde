@@ -180,7 +180,7 @@ getrandom = { version = "0.4.4", default-features = false, features = ["std"] }
 hayro = { version = "0.10.0", default-features = false, features = ["embed-cmaps", "embed-fonts"] }
 h2 = { version = "0.4.21", default-features = false }
 hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
-http = { version = "1.4.0", default-features = false, features = ["std"] }
+http = { version = "1.6.0", default-features = false, features = ["std"] }
 i2cdev = { version = "0.6.2", default-features = false }
 if-addrs = { version = "0.16.0", default-features = false }
 image-webp = { version = "0.2.5", default-features = false }
@@ -269,7 +269,7 @@ snow = {
     ]
 }
 swash = { version = "0.2.11", default-features = false, features = ["std", "scale", "render"] }
-thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
+thiserror = { version = "2.0.32", default-features = false, features = ["std"] }
 tokio = { version = "1.55.1", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = {

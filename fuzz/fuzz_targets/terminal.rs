@@ -3,7 +3,10 @@
 use std::num::{NonZeroU16, NonZeroU32};
 
 use libfuzzer_sys::fuzz_target;
-use vde_vt::{CellSize, GridSize, By, Colours, CursorShape, Edge, Point, Scroll, Settings, Step, Terminal, View};
+use vde_vt::{
+    By, CellSize, Colours, CursorShape, Edge, GridSize, Point, Scroll, Settings, Step, Terminal,
+    View,
+};
 
 const USED: u8 = 0xff;
 const CELL: CellSize = CellSize {
