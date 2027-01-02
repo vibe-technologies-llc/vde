@@ -7,7 +7,7 @@ use std::{
 use vde_core::{Key, KeyEvent, Modifiers, Secret};
 use vde_paged::stand_ins::{LeadsTo, Made, Sheet, handbook};
 use vde_toolkit::{
-    App, Offscreen, Pick, TabAsked, Wish,
+    App, Offscreen, Pick, Stroke as PadStroke, TabAsked, Wish,
     config::{PageColours, PageFit, PageLayout, Settings},
     wayland::{Pointed, PointerButton},
     widgets::Measure,
@@ -17,7 +17,7 @@ use crate::{
     app::{Message, Reader},
     paper::{Paper, State, Zoom},
     places::Places,
-    view::tally_of,
+    view::{self, tally_of},
 };
 
 struct Window {
@@ -41,6 +41,7 @@ impl Window {
         let mut reader = Reader::opening(Vec::new());
 
         reader.places_at = Some(folder.join("state/places"));
+        reader.covers_at = Some(folder.join("cache/covers"));
 
         let mut face = Offscreen::of(reader, &Settings::default(), Measure::like(1.0, 8.0, 17.0));
 
@@ -209,9 +210,13 @@ fn a_page_whose_number_is_typed_is_gone_to_and_back_leads_to_where_it_was() {
     let mut window = Window::reading("typed", &handbook(40));
 
     window.says(Message::GoTo);
+
+    assert!(window.app().is_editing_page);
+
     window.says(Message::PageTyped("40".to_owned()));
     window.says(Message::GoThere);
 
+    assert!(!window.app().is_editing_page);
     assert_eq!(window.paper().page(), 39);
 
     window.says(Message::PageTyped("12".to_owned()));
@@ -231,8 +236,60 @@ fn a_page_whose_number_is_typed_is_gone_to_and_back_leads_to_where_it_was() {
 }
 
 #[test]
+fn the_title_follows_the_page() {
+    let mut window = Window::reading("title-follows", &handbook(40));
+
+    let first = window.paper().heading();
+
+    assert_eq!(first.0, None);
+    assert!(first.1.starts_with("1."));
+
+    window.says(Message::PageTyped("14".to_owned()));
+    window.says(Message::GoThere);
+
+    let nested = window.paper().heading();
+
+    assert_eq!(nested.0.as_deref(), Some("Berths and moorings"));
+    assert!(nested.1.starts_with("2.1"));
+
+    let plain = Window::reading("title-plain", &saying(&["first", "second"]));
+
+    assert_eq!(plain.paper().heading(), (None, "handbook.pdf".to_owned()));
+}
+
+#[test]
+fn a_press_in_the_middle_of_the_edge_goes_to_the_middle_page() {
+    let mut window = Window::reading("edge-middle", &handbook(40));
+
+    window.waits(Paper::is_sharp);
+
+    let edge = window.face.lies_where("pdf-edge").unwrap();
+    let (x, y) = window
+        .face
+        .on_the_surface((edge.x + edge.width / 2.0, edge.y + edge.height / 2.0));
+
+    window.face.points(Pointed::Moved { x, y });
+    window.face.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    });
+    window.face.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+
+    let page = window.paper().page();
+
+    assert!(
+        (18..=21).contains(&page),
+        "expected middle page, got {page}"
+    );
+}
+
+#[test]
 fn a_chapter_is_gone_to_and_marked_even_where_the_last_pages_cannot_be_at_the_top() {
     let mut window = Window::reading("chapters", &handbook(40));
+
+    window.face.raises(view::CONTENTS);
 
     let last = window.paper().contents.as_ref().unwrap().rows.len() - 1;
 
@@ -282,6 +339,12 @@ fn every_hit_is_counted_and_gone_through() {
     window.says(Message::Dismiss);
 
     assert!(!window.paper().finding.is_open);
+
+    window.says(Message::FindText("quay".to_owned()));
+    window.waits(|paper| !paper.finding.is_seeking());
+
+    assert!(window.paper().finding.is_open);
+    assert_eq!(window.paper().finding.count(), 2);
 }
 
 #[test]
@@ -359,6 +422,7 @@ fn a_document_opens_where_it_was_left() {
     let places = Places::load_from(&window.folder.join("state/places"));
 
     assert_eq!(places.of(&path).unwrap().anchor.page, 20);
+    assert_eq!(places.of(&path).unwrap().pages, 40);
 }
 
 #[test]
@@ -391,6 +455,50 @@ fn a_locked_document_asks_for_its_password_until_it_is_right() {
     window.waits(Paper::is_ready);
 
     assert!(window.paper().typed.is_empty());
+}
+
+#[test]
+fn the_cover_of_a_protected_document_is_not_kept() {
+    let made = Made {
+        password: Some("lighthouse".to_owned()),
+        ..saying(&["secret cover"])
+    };
+    let mut window = Window::empty("protected-cover");
+
+    let covers_dir = window.folder.join("cache/covers");
+    let locked_path = window.writes("secret.pdf", &made.written());
+
+    window.says(Message::ToOpen(vec![locked_path]));
+    window.waits(|paper| matches!(paper.state, State::Locked { .. }));
+    window.says(Message::Password(Secret::of("lighthouse")));
+    window.says(Message::Unlock);
+    window.waits(Paper::is_sharp);
+
+    std::thread::sleep(Duration::from_millis(80));
+
+    let count_covers = || {
+        fs::read_dir(&covers_dir)
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+    };
+
+    assert_eq!(count_covers(), 0);
+    assert!(window.paper().was_locked);
+
+    let open_path = window.writes("open.pdf", &saying(&["public cover"]).written());
+
+    window.says(Message::ToOpen(vec![open_path]));
+    window.waits(|paper| paper.is_ready() && paper.is_sharp());
+
+    let latest = Instant::now() + Duration::from_secs(5);
+
+    while count_covers() == 0 {
+        assert!(Instant::now() < latest);
+
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(count_covers(), 1);
 }
 
 #[test]
@@ -471,7 +579,7 @@ fn a_tab_that_moves_to_another_window_goes_on_there() {
 }
 
 #[test]
-fn dark_pages_two_pages_and_the_sidebar_are_chosen_and_what_is_read_stays() {
+fn dark_pages_two_pages_and_the_edge_are_used_and_what_is_read_stays() {
     let mut window = Window::reading("looks", &handbook(40));
 
     window.says(Message::PageTyped("21".to_owned()));
@@ -482,7 +590,6 @@ fn dark_pages_two_pages_and_the_sidebar_are_chosen_and_what_is_read_stays() {
     for change in [
         |settings: &mut Settings| settings.pdf.colours = PageColours::Dark,
         |settings: &mut Settings| settings.pdf.layout = PageLayout::Two,
-        |settings: &mut Settings| settings.pdf.shows_the_side = true,
     ] {
         change(&mut settings);
         window.settles(&settings);
@@ -491,6 +598,17 @@ fn dark_pages_two_pages_and_the_sidebar_are_chosen_and_what_is_read_stays() {
     }
 
     assert!(window.app().dark_paper().is_some());
+
+    window.says(Message::EdgeStroked(PadStroke::Over {
+        across: 0.5,
+        down: 0.25,
+    }));
+
+    assert!(window.app().edge_hover.is_some());
+
+    window.says(Message::EdgeLookedAt(false));
+
+    assert!(window.app().edge_hover.is_none());
 
     window.waits(Paper::has_all_it_needs);
 }

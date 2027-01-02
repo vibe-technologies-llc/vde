@@ -1,5 +1,6 @@
 mod app;
 mod contents;
+mod covers;
 mod error;
 mod finding;
 mod held;

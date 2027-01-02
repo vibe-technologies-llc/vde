@@ -1850,7 +1850,7 @@ is there, or to the web or an address of mail, before it follows it. Files of mo
 **Dark pages are drawn dark**, not turned round afterwards: each colour keeps its hue and its lightness is mirrored between the dark paper and the ink, and pictures
 keep their colours. On white paper a mark is multiplied into the picture of the page (`marking.rs` of `vde-pdf`), so that the letters below it stay black.
 
-**Where a document was left** is kept in `vde/pdf-places` of the state folder, for the last 400 files, readable by the person alone: the page, the spot on it and the zoom. A file
+**Where a document was left** is kept in `vde/pdf-places` of the state folder, for the last 400 files, readable by the person alone: the page, the spot on it, the zoom and the page count. Cover pictures of the first page (drawn by the same confined process) are kept in a bounded cache under `vde/pdf-covers` of the cache folder, keyed by file path, modification time and size, owner-readable only; nothing of a password-protected document is kept. A file
 that is written anew while it is open is read by a second process, and takes the place of the first once it is whole.
 
 **What is looked at comes back without a copy.** The program makes memory by `memfd_create`, forbids it to grow or shrink and hands
