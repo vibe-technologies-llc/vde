@@ -730,6 +730,27 @@ fn a_menu_of_a_panel_keeps_off_the_edge_of_the_screen() {
 
     let _keys = shell.seat();
     let panel = shell.shown_part(&mut desk, panel);
+    let positioner = shell.positioner(Rect::new(970, -6, 30, 44), MENU);
+
+    positioner.set_constraint_adjustment(ConstraintAdjustment::SlideX);
+
+    let menu = shell.menu_of_a_part(&panel.raw, &positioner);
+
+    desk.talk(&mut shell);
+    shell.show_the_menu(&menu);
+    desk.talk(&mut shell);
+
+    assert_eq!(shell.heard.places, [Rect::new(934, 38, 60, 80)]);
+}
+
+#[test]
+fn a_menu_that_is_hung_at_the_whole_thickness_of_its_panel_reaches_to_the_edge_of_the_screen() {
+    let mut desk = Desk::new();
+
+    let mut shell = desk.let_in(PART);
+
+    let _keys = shell.seat();
+    let panel = shell.shown_part(&mut desk, panel);
     let positioner = shell.positioner(Rect::new(970, 0, 30, 32), MENU);
 
     positioner.set_constraint_adjustment(ConstraintAdjustment::SlideX);
@@ -740,7 +761,7 @@ fn a_menu_of_a_panel_keeps_off_the_edge_of_the_screen() {
     shell.show_the_menu(&menu);
     desk.talk(&mut shell);
 
-    assert_eq!(shell.heard.places, [Rect::new(934, 32, 60, 80)]);
+    assert_eq!(shell.heard.places, [Rect::new(940, 32, 60, 80)]);
 }
 
 #[test]

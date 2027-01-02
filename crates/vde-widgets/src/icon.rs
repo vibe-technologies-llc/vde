@@ -218,6 +218,7 @@ outlines! {
     Horizon => "sun-horizon",
     Flower => "flower",
     Printer => "printer",
+    Star => "star",
 }
 
 impl Icon {
@@ -469,6 +470,7 @@ mod tests {
             Icon::Horizon,
             Icon::Flower,
             Icon::Printer,
+            Icon::Star,
         ] {
             for side in [12, 14, 56] {
                 let pixels = icon.drawn(side);

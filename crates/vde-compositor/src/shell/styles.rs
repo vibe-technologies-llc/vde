@@ -80,6 +80,16 @@ impl Hinge {
         }
     }
 
+    fn is_touched_by(self, leaf: Rect) -> bool {
+        self.line
+            == match self.edge {
+                Edge::Left => leaf.origin.x,
+                Edge::Right => leaf.right(),
+                Edge::Top => leaf.origin.y,
+                Edge::Bottom => leaf.bottom(),
+            }
+    }
+
     fn point_of(self, leaf: Rect) -> Point {
         let middle = middle_of(self.button);
         let along = |at: i32, first: i32, last: i32| at.clamp(first, last.max(first));
@@ -146,11 +156,19 @@ pub fn plan(style: Movement, case: Case, stand: Stand, passage: Passage) -> Plan
         return in_place(stand, passage);
     }
 
-    match style {
+    let planned = match style {
         Movement::Hinge => hinge(case, stand, passage),
         Movement::Depth => depth(case, stand, passage),
         Movement::Calm => calm(stand, passage),
         Movement::Flow | Movement::Custom => flow(case, stand, passage),
+    };
+
+    match case {
+        Case::Leaf(hinge) if hinge.is_touched_by(stand.card) => {
+            planned.within(hinge.beyond_the_panel(stand.screen))
+        }
+
+        _ => planned,
     }
 }
 

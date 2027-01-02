@@ -444,8 +444,6 @@ impl Shell {
     }
 
     fn area_for(&self, popup: &Popup) -> Option<Rect> {
-        const AWAY_FROM_THE_EDGE: i32 = 6;
-
         let of = popup.of?;
         let parent = self.origin_of(of)?;
         let is_of_a_part = self.is_of_a_part(of);
@@ -469,7 +467,7 @@ impl Shell {
                 || self.free_at_home(),
                 |screen| {
                     let free = self.free_on(screen);
-                    let kept = screen.area.inset(AWAY_FROM_THE_EDGE);
+                    let kept = screen.area.inset(self.kept_from_the_edge(of, beside));
 
                     free.shared_with(&kept)
                         .filter(|_| is_of_a_part)
@@ -478,6 +476,33 @@ impl Shell {
             );
 
         Some(popup.rules.area(parent, free))
+    }
+
+    fn kept_from_the_edge(&self, part: SurfaceId, beside: Rect) -> i32 {
+        const AWAY: i32 = 6;
+
+        let floats = self
+            .parts
+            .iter()
+            .find(|known| known.surface == part)
+            .map_or(0, |known| known.bearing.floats);
+
+        if self.grows_out_of_its_panel(part, beside) {
+            0
+        } else {
+            AWAY.max(floats)
+        }
+    }
+
+    fn grows_out_of_its_panel(&self, part: SurfaceId, beside: Rect) -> bool {
+        let Some(size) = self.size_of(part).filter(|_| self.is_a_panel(part)) else {
+            return false;
+        };
+
+        let covers_its_height = beside.origin.y == 0 && beside.size.height == size.height;
+        let covers_its_width = beside.origin.x == 0 && beside.size.width == size.width;
+
+        covers_its_height || covers_its_width
     }
 
     fn tell_popup(&mut self, id: SurfaceId) {

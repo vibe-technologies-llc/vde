@@ -1485,6 +1485,13 @@ fn in_every_style_a_window_that_turns_back_half_way_goes_on_from_where_it_is() {
 }
 
 fn a_leaf_opens(style: Movement) -> (Desk, Rect, (Program, parts::Part, Menu)) {
+    a_leaf_opens_beside(style, Rect::new(100, 0, 40, 32))
+}
+
+fn a_leaf_opens_beside(
+    style: Movement,
+    button: Rect,
+) -> (Desk, Rect, (Program, parts::Part, Menu)) {
     let mut desk = Desk::moving_as(style);
 
     let mut shell = desk.let_in(Guest::Part);
@@ -1494,7 +1501,7 @@ fn a_leaf_opens(style: Movement) -> (Desk, Rect, (Program, parts::Part, Menu)) {
     desk.at(Duration::ZERO);
     desk.at(AT_REST);
 
-    let positioner = shell.positioner(Rect::new(100, 0, 40, 32), LEAF);
+    let positioner = shell.positioner(button, LEAF);
     let menu = shell.made_menu(None, &positioner, |popup| part.raw.get_popup(popup));
 
     desk.talk(&mut shell);
@@ -1622,6 +1629,23 @@ fn a_hinged_leaf_slides_out_from_behind_the_panel_and_never_over_it() {
     desk.at(AT_REST * 2);
 
     assert_eq!(*desk.pictures().last().unwrap(), rests);
+}
+
+#[test]
+fn a_leaf_that_grows_out_of_the_panel_reaches_into_the_corner_and_is_never_drawn_over_the_panel() {
+    for style in STYLES {
+        let (mut desk, rests, _shell) = a_leaf_opens_beside(style, Rect::new(0, 0, 40, 32));
+
+        assert_eq!((rests.origin.x, rests.origin.y), (0, 32), "{style:?}");
+
+        for after in [10, 30, 60, 100] {
+            desk.at(AT_REST + Duration::from_millis(after));
+
+            let opening = *desk.pictures().last().unwrap();
+
+            assert!(opening.origin.y >= 32, "{style:?} {opening:?}");
+        }
+    }
 }
 
 #[test]
