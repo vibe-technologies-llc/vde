@@ -444,7 +444,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.press(
             who,
             rect,
-            over,
+            (rest, over),
             radius,
             is_pointed && self.look.held == Some(who),
         );
@@ -835,11 +835,15 @@ fn among_the_icons(run: Run, is_apart: bool) -> Among {
 
 #[cfg(test)]
 mod tests {
+    use vde_config::Settings;
     use vde_core::Edge;
-    use vde_widgets::{Icon, Measure, Rect};
+    use vde_widgets::{Icon, Measure, Moving, Rect, Shape};
 
     use super::{AROUND, Fit, Run, Segment, laid, parted_to_fit, round_of_a_bar};
-    use crate::dock::{Dock, Docked, Knob, Tile};
+    use crate::{
+        App, Desk, Element, Offscreen,
+        dock::{Dock, Docked, Knob, Tile},
+    };
 
     fn program(name: &str, shows_its_name: bool) -> Docked<()> {
         Docked::Program(Box::new(Tile {
@@ -1001,5 +1005,58 @@ mod tests {
 
         assert!(squeezed.last().unwrap().end() <= 1004.0);
         assert!(squeezed.iter().all(|one| one.length > 90.0));
+    }
+
+    struct Bar {
+        is_used: bool,
+    }
+
+    impl App for Bar {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Bar".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            let mut program = program("Ferry", false);
+
+            if let Docked::Program(tile) = &mut program {
+                tile.windows = vec!["one".to_owned()];
+                tile.is_chosen = self.is_used;
+            }
+
+            Element::from(dock(vec![program]))
+        }
+
+        fn update(&mut self, (): (), _: &mut Desk<()>) {}
+    }
+
+    #[test]
+    fn an_open_app_keeps_its_mark_while_it_is_used() {
+        const LOWEST: f32 = 5.0;
+
+        let marks = |is_used| -> Vec<f32> {
+            let mut window = Offscreen::of(
+                Bar { is_used },
+                &Settings::default(),
+                Measure::like(1.0, 8.0, 17.0),
+            );
+
+            window.is_sized(400, 48);
+            window
+                .shapes()
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Moving(Moving::Glow { rect, is_on, .. }) if *is_on => Some(*rect),
+                    _ => None,
+                })
+                .filter(|rect| rect.height < LOWEST)
+                .map(|rect| rect.width)
+                .collect()
+        };
+
+        assert_eq!(marks(false), [4.0]);
+        assert_eq!(marks(true), [14.0]);
     }
 }

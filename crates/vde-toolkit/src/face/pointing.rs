@@ -863,7 +863,7 @@ impl<A: App> Face<A> {
             })
     }
 
-    fn under(&self) -> (Option<Part>, Option<(u64, usize)>) {
+    fn under(&self) -> (Option<Part>, Option<(u64, usize)>, usize) {
         let target = self.pointed.and_then(|(x, y)| {
             let target = self.page.at(x, y)?;
             let place = match &target.deed {
@@ -882,7 +882,9 @@ impl<A: App> Face<A> {
             Some((target.who, place))
         });
 
-        (self.part_at(), target)
+        let those_beneath = self.pointed.map_or(0, |(x, y)| self.page.count_at(x, y));
+
+        (self.part_at(), target, those_beneath)
     }
 
     fn drag(&mut self, holding: Holding, now: Instant) {

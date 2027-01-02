@@ -5,7 +5,9 @@ use vde_color::Matrix;
 use vde_core::{Point, Rgb, Rgba, Seen, columns};
 use vde_text::{Family, Fonts, Line, Voice};
 use vde_vk::{Colours, Paint, Pane, Quad, Round, Stroke, Worn};
-use vde_widgets::{Finish, Gloss, Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
+use vde_widgets::{
+    Depth, Finish, Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word, falling_on,
+};
 
 use crate::{
     canvas::{light_of, plain_light_of},
@@ -116,7 +118,23 @@ impl Stretch {
             Step::Stroke(Stroke::Quad(quad)) => {
                 let scale = self.by.0.min(self.by.1);
 
-                quad.area = self.applied_to(quad.area);
+                quad.area = match quad.paint {
+                    Paint::Deep { scale, .. } => {
+                        let [x, y, width, height] = quad.area;
+                        let around = Paint::around_what_is_deep(scale);
+
+                        let within = Rect::new(x, y, width, height).inset(around);
+
+                        let to = self.applied_to([within.x, within.y, within.width, within.height]);
+                        let [x, y, width, height] = to;
+
+                        let whole = Rect::new(x, y, width, height).inset(-around);
+
+                        [whole.x, whole.y, whole.width, whole.height]
+                    }
+
+                    _ => self.applied_to(quad.area),
+                };
                 quad.corner *= scale;
 
                 if let Paint::Satin { from, reach, .. } | Paint::LitEdge { from, reach, .. } =
@@ -238,37 +256,26 @@ impl<'a> Drawing<'_, 'a> {
                         ))));
                 }
 
-                Shape::Fill { rect, tint, radius } => {
-                    let gloss = if tint.finish == Finish::Flat {
-                        None
-                    } else {
-                        gloss_of(rect, *tint, *radius, *scale)
-                    };
+                Shape::Fill { rect, tint, radius } => match tint.finish {
+                    Finish::Flat => self.quad(placed(rect), *tint, *radius, Paint::Flat),
 
-                    match gloss {
-                        None => self.quad(placed(rect), *tint, *radius, Paint::Flat),
+                    Finish::Surface => {
+                        let falling = falling_on(tint.colour);
+                        let [red, green, blue, _] = self.light(Tint::solid(falling.top));
 
-                        Some((gloss, from)) => {
-                            let lower = Tint {
-                                colour: gloss.lower,
-                                ..*tint
-                            };
-                            let top = Tint {
-                                colour: gloss.top,
-                                opacity: (tint.opacity * gloss.thicker).min(1.0),
-                                ..*tint
-                            };
-                            let paint = Paint::Satin {
-                                top: self.light(top),
-                                rim: gloss.rim,
-                                from,
-                                reach: gloss.reach,
-                            };
+                        let paint = Paint::Satin {
+                            top: [red, green, blue],
+                            from: below_the_top(rect, *scale),
+                            reach: falling.reach * *scale,
+                        };
 
-                            self.quad(placed(rect), lower, *radius, paint);
-                        }
+                        self.quad(placed(rect), *tint, *radius, paint);
                     }
-                }
+
+                    Finish::Deep(depth) => {
+                        self.stands_out(placed(rect), (*tint, depth), *radius, *scale);
+                    }
+                },
 
                 Shape::Border {
                     rect,
@@ -276,18 +283,18 @@ impl<'a> Drawing<'_, 'a> {
                     radius,
                     width,
                 } => {
-                    let gloss = tint.finish.gloss_on(tint.colour, tint.opacity);
-                    let paint =
-                        gloss.map_or(Paint::Edge { width: *width }, |gloss| Paint::LitEdge {
+                    let paint = if tint.finish == Finish::Surface {
+                        let falling = falling_on(tint.colour);
+
+                        Paint::LitEdge {
                             width: *width,
-                            brighter: self.brighter_by(tint.colour, &gloss),
-                            from: if tint.finish == Finish::Surface {
-                                rect.y.max(0.0)
-                            } else {
-                                0.0
-                            },
-                            reach: gloss.reach * *scale,
-                        });
+                            brighter: self.brighter_by(tint.colour, falling.top),
+                            from: rect.y.max(0.0),
+                            reach: falling.reach * *scale,
+                        }
+                    } else {
+                        Paint::Edge { width: *width }
+                    };
 
                     self.quad(placed(rect), *tint, *radius, paint);
                 }
@@ -513,11 +520,49 @@ impl<'a> Drawing<'_, 'a> {
         })));
     }
 
-    fn brighter_by(&self, colour: Rgb, gloss: &Gloss) -> f32 {
-        let green = |colour: Rgb| self.light(Tint::solid(colour))[1];
-        let (rests, lit) = (green(colour), green(gloss.top));
+    fn stands_out(&mut self, rect: Rect, (tint, depth): (Tint, Depth), radius: f32, scale: f32) {
+        const TOO_LOW_FOR_A_RIM: f32 = 9.0;
 
-        (lit - rests) / (1.0 - rests).max(0.01) + gloss.thicker - 1.0
+        let relief = depth.as_tall_as(rect.height / scale).relief_of(tint.colour);
+        let low = Tint {
+            colour: relief.low,
+            ..tint
+        };
+        let [red, green, blue, _] = self.light(Tint::solid(relief.top));
+
+        let is_sunk = relief.within > 0.0;
+        let is_low = rect.width.min(rect.height) < TOO_LOW_FOR_A_RIM * scale;
+
+        let has_no_edge = is_low && !is_sunk;
+        let paint = Paint::Deep {
+            top: [red, green, blue],
+            rim: if is_low { [0.0; 2] } else { relief.rim },
+            within: relief.within,
+            below: if has_no_edge { 0.0 } else { relief.below },
+            scale,
+        };
+
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+
+        self.steps.push(Step::Stroke(Stroke::Quad(Quad {
+            area: {
+                let around = rect.inset(-Paint::around_what_is_deep(scale));
+
+                [around.x, around.y, around.width, around.height]
+            },
+            colour: self.light(low),
+            corner: radius.min(rect.width / 2.0).min(rect.height / 2.0),
+            paint,
+        })));
+    }
+
+    fn brighter_by(&self, colour: Rgb, lit: Rgb) -> f32 {
+        let green = |colour: Rgb| self.light(Tint::solid(colour))[1];
+        let (rests, lit) = (green(colour), green(lit));
+
+        (lit - rests) / (1.0 - rests).max(0.01)
     }
 
     pub(crate) fn light(&self, tint: Tint) -> [f32; 4] {
@@ -743,54 +788,18 @@ impl<'a> Drawing<'_, 'a> {
     }
 }
 
-fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, f32)> {
-    const TOO_THIN: f32 = 2.5;
-    const TOO_LOW_FOR_A_RIM: f32 = 14.0;
-    const HARDLY_OUT_OF_ROUND: f32 = 1.5;
-    const SMALL: f32 = 26.0;
+fn below_the_top(rect: &Rect, scale: f32) -> f32 {
     const PATCH: f32 = 24.0;
     const BELOW_A_BAR: f32 = 60.0;
 
-    let least = rect.width.min(rect.height);
-    let is_round = (rect.width - rect.height).abs() < HARDLY_OUT_OF_ROUND
-        && radius + HARDLY_OUT_OF_ROUND >= least / 2.0;
+    let begins_by_itself = rect.width.min(rect.height) >= PATCH * scale
+        && (rect.y > BELOW_A_BAR * scale || rect.x.min(rect.y) > 0.0);
 
-    let is_a_piece = tint.finish != Finish::Surface;
-    let is_a_knob =
-        is_round && least < SMALL * scale && is_a_piece && tint.finish != Finish::Bright;
-
-    if least < TOO_THIN * scale || is_a_knob {
-        return None;
-    }
-
-    let gloss = tint.finish.gloss_on(tint.colour, tint.opacity)?;
-
-    let reach = if is_a_piece {
-        (gloss.reach * scale).min(rect.height)
-    } else {
-        gloss.reach * scale
-    };
-    let begins_by_itself =
-        least >= PATCH * scale && (rect.y > BELOW_A_BAR * scale || rect.x.min(rect.y) > 0.0);
-    let from = if is_a_piece || begins_by_itself {
+    if begins_by_itself {
         0.0
     } else {
         rect.y.max(0.0)
-    };
-    let rim = if rect.height < TOO_LOW_FOR_A_RIM * scale {
-        0.0
-    } else {
-        gloss.rim
-    };
-
-    Some((
-        Gloss {
-            rim,
-            reach,
-            ..gloss
-        },
-        from,
-    ))
+    }
 }
 
 fn light_of_a_tint(into_light: &Matrix, tint: Tint) -> [f32; 4] {

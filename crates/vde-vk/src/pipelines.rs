@@ -51,10 +51,16 @@ pub enum Paint {
         reach: f32,
     },
     Satin {
-        top: [f32; 4],
-        rim: f32,
+        top: [f32; 3],
         from: f32,
         reach: f32,
+    },
+    Deep {
+        top: [f32; 3],
+        rim: [f32; 2],
+        within: f32,
+        below: f32,
+        scale: f32,
     },
     Shade {
         reach: f32,
@@ -110,12 +116,28 @@ pub(crate) struct Laid {
     round: f32,
 }
 
+impl Paint {
+    pub const fn around_what_is_deep(scale: f32) -> f32 {
+        const SHADOW_REACHES: f32 = 3.0;
+
+        (SHADOW_REACHES * scale).ceil() + 1.0
+    }
+}
+
 impl Stored {
     pub const AS_USUAL: Self = Self {
         alpha: Alpha::Electrical,
         black: 0.0,
         stretch: 1.0,
     };
+}
+
+const fn signed(share: f32) -> f32 {
+    (share.clamp(-1.0, 1.0) * 127.0).round() + 127.0
+}
+
+const fn packed([first, second, third]: [f32; 3]) -> f32 {
+    first + second * 256.0 + third * 65_536.0
 }
 
 impl Laid {
@@ -173,8 +195,6 @@ impl Laid {
     }
 
     pub const fn quad(quad: &Quad) -> Self {
-        const ALL_BUT_WHITE: f32 = 0.99;
-
         let (kind, extra, corner, made) = match quad.paint {
             Paint::Flat => (0.0, 0.0, quad.corner, [[0.0; 2]; 2]),
             Paint::Edge { width } => (1.0, 0.0, quad.corner, [[width, 0.0], [0.0; 2]]),
@@ -185,15 +205,31 @@ impl Laid {
                 reach,
             } => (1.0, 0.0, quad.corner, [[width, brighter], [from, reach]]),
             Paint::Satin {
-                top: [red, green, blue, opacity],
-                rim,
+                top: [red, green, blue],
                 from,
                 reach,
+            } => (5.0, from, quad.corner, [[red, green], [blue, reach]]),
+            Paint::Deep {
+                top: [red, green, blue],
+                rim: [rim_above, rim_below],
+                within,
+                below,
+                scale,
             } => (
-                5.0 + opacity.clamp(0.0, ALL_BUT_WHITE),
-                from.round() + rim.clamp(0.0, ALL_BUT_WHITE),
+                6.0,
+                packed([
+                    signed(below),
+                    (scale * 32.0).round().clamp(1.0, 255.0),
+                    Paint::around_what_is_deep(scale).clamp(0.0, 255.0),
+                ]),
                 quad.corner,
-                [[red, green], [blue, reach]],
+                [
+                    [red, green],
+                    [
+                        blue,
+                        packed([signed(rim_above), signed(rim_below), signed(within)]),
+                    ],
+                ],
             ),
             Paint::Shade {
                 reach,

@@ -842,8 +842,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     mixed(behind, wear.text, 0.5)
                 };
 
-                self.on
-                    .fill(track, mixed(behind, wear.text, 0.14), thick / 2.0);
+                self.on.rail(track, mixed(behind, wear.text, 0.14));
 
                 if let Some(soon) = spot.soon {
                     let soon = Rect {

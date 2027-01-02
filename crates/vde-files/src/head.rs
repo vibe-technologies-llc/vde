@@ -4,7 +4,7 @@ use vde_toolkit::{
     Crumb, Element, Setting, Tone, Trail, Typing,
     config::Arranged,
     page_head::{PageHead, Quiet, SEARCH, Search},
-    widgets::{Icon, Size},
+    widgets::Icon,
 };
 
 use crate::{
@@ -171,7 +171,6 @@ fn name_of(files: &Files, side: Side, room: f32) -> Element<Message> {
         },
         about,
         about_tone: Tone::Faint,
-        parents_as: Size::Plain,
         leads_to_others: false,
         means,
         menu: own.and_then(|crumb| crumb.menu),

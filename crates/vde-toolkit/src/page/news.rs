@@ -652,7 +652,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
             let radius = track.height / 2.0;
 
-            self.on.fill(track, paper.lifted, radius);
+            self.on.rail(track, paper.lifted);
 
             if share > 0.0 {
                 self.on
@@ -995,7 +995,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let round = track.height / 2.0;
         let share = f32::from(percent.min(100)) / 100.0;
 
-        self.on.fill(track, self.on.wear.lifted, round);
+        self.on.rail(track, self.on.wear.lifted);
 
         if percent > 0 {
             self.on.moving(Moving::Gliding {

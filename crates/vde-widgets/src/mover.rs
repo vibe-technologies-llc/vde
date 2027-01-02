@@ -14,9 +14,7 @@ use tiling::Tiling;
 pub use tiling::{Seen, Tile, Tiled, Tiles};
 use vde_core::Rgb;
 
-use crate::{
-    Along, Coming, Entrance, Finish, Glider, Hop, Joint, Moving, PaneId, Rect, Shape, Tint,
-};
+use crate::{Along, Coming, Entrance, Glider, Hop, Joint, Moving, PaneId, Rect, Shape, Tint};
 
 const DRAINS_NO_OFTENER: Duration = Duration::from_millis(50);
 const A_STEP_AROUND: Duration = Duration::from_millis(300);
@@ -1330,10 +1328,7 @@ impl Mover {
             } => {
                 let rect = self.glided(*who, *along, *rect, false, level, now);
                 let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.26);
-                let edge = Tint::solid(*edge).finished(match tint.finish {
-                    Finish::Flat => Finish::Flat,
-                    _ => Finish::Line,
-                });
+                let edge = Tint::solid(*edge);
 
                 self.placed.extend([
                     Shape::Shadow {

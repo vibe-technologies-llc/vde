@@ -352,7 +352,7 @@ fn space_window_passes_the_window_check() {
         },
         vde_toolkit::Exception {
             kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
-            words: "264…",
+            words: "264 …",
             reason: "ring-chart center summary is bounded by inner circle radius; total is shown in header",
         },
         vde_toolkit::Exception {

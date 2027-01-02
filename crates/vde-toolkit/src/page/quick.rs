@@ -2,8 +2,8 @@ use vde_aloud::Role;
 use vde_config::TileSize;
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, Wear,
-    draw_a_switch_on, light_around_a_knob, mixed,
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Piece, Rect, Size, Tint, Touch,
+    Wear, draw_a_switch_on, light_around_a_knob, mixed,
 };
 use vde_words::{common, numbers};
 
@@ -288,7 +288,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
         let over = mixed(rest, wear.text, 0.07);
 
-        self.on.fill(rect, rest, radius);
+        let piece = if toggle.is_on {
+            Piece::Chosen(wear.accent)
+        } else {
+            Piece::Raised
+        };
+
+        self.on.piece(rect, piece, rest, radius);
 
         let behind = self.light_a_part((who, 0), rect, (rest, over), radius, touch);
 
@@ -594,22 +600,34 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
         let edge = knob.inset(-self.on.of(AROUND_A_KNOB));
         let behind = self.behind;
-        let glide = |part: &str, rect: Rect, colour: Rgb, radius: f32| Moving::Gliding {
+        let glide = |part: &str, rect: Rect, tint: Tint, radius: f32| Moving::Gliding {
             who: Glider::Of(named(("quick", part, &level.key))),
             along: Along::Across,
             rect,
-            tint: Tint::solid(colour),
+            tint,
             radius,
             is_held,
         };
 
-        self.on.fill(rail, wear.lifted, round);
-        self.on.moving(glide("filled", filled, colour, round));
+        self.on.rail(rail, wear.lifted);
         self.on
-            .moving(glide("edge", edge, behind, edge.width / 2.0));
+            .moving(glide("filled", filled, Tint::solid(colour), round));
+
+        if !wear.is_satin {
+            self.on
+                .moving(glide("edge", edge, Tint::solid(behind), edge.width / 2.0));
+        }
+
+        let piece = if level.is_muted {
+            Piece::KnobOff
+        } else {
+            Piece::KnobOn
+        };
+        let of_the_knob = self.on.tint_as(piece, colour);
+
         light_around_a_knob(&level.key, knob, colour, touch, self.on);
         self.on
-            .moving(glide("knob", knob, colour, knob.width / 2.0));
+            .moving(glide("knob", knob, of_the_knob, knob.width / 2.0));
 
         let deed = Deed::Slide {
             number: level.number,
@@ -690,7 +708,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let round = bar.height / 2.0;
         let done = (bar.width * seek.share.clamp(0.0, 1.0) as f32).round();
 
-        self.on.fill(bar, wear.lifted, round);
+        self.on.rail(bar, wear.lifted);
         self.on
             .fill(Rect { width: done, ..bar }, wear.accent, round);
 
@@ -714,9 +732,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let touch = self.touch_while_slid(who, around);
 
-        self.on.fill(edge, behind, edge.width / 2.0);
+        if !wear.is_satin {
+            self.on.fill(edge, behind, edge.width / 2.0);
+        }
+
         light_around_a_knob(&who.to_string(), knob, wear.accent, touch, self.on);
-        self.on.fill(knob, wear.accent, knob.width / 2.0);
+
+        let tint = self.on.tint_as(Piece::KnobOn, wear.accent);
+
+        self.on.moving(Moving::Gliding {
+            who: Glider::Of(named((who, "knob of what is sought"))),
+            along: Along::Across,
+            rect: knob,
+            tint,
+            radius: knob.width / 2.0,
+            is_held: true,
+        });
 
         let deed = Deed::Slide {
             number,

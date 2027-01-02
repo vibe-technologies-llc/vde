@@ -198,7 +198,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.fill(whole, worn.rest, radius);
         self.on
             .glow(("tool", who), whole, worn.over, radius, is_pointed);
-        self.press(who, whole, worn.over, radius, is_held);
+        self.press(who, whole, (worn.rest, worn.over), radius, is_held);
         self.on.clip_to(outer);
     }
 
@@ -226,7 +226,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on
             .glow(("tool", who), rect, wear.raised, radius, is_pointed);
-        self.press(who, rect, wear.raised, radius, is_held);
+        self.press(who, rect, (wear.raised, wear.raised), radius, is_held);
 
         let is_cut = if has_words {
             let sign = Rect {

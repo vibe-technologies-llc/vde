@@ -341,8 +341,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     ..rail
                 };
 
-                self.on
-                    .fill(rail, mixed(behind, wear.text, RAIL), thick / 2.0);
+                self.on.rail(rail, mixed(behind, wear.text, RAIL));
 
                 if filled.width > 0.0 {
                     self.on.fill(filled, wear.accent, thick / 2.0);

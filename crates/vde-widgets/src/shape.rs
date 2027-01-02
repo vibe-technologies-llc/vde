@@ -613,32 +613,28 @@ impl Shape {
     pub(crate) fn is_finished_as(&mut self, wear: &Wear) {
         const THICKEST_LINE: f32 = 5.0;
 
+        const A_VEIL: f32 = 0.6;
+
         let ground = |tint: &mut Tint| {
-            if tint.finish == Finish::Flat {
+            if tint.finish == Finish::Flat && tint.opacity >= A_VEIL {
                 tint.finish = wear.finish_of(tint.colour);
-            }
-        };
-        let edge = |tint: &mut Tint| {
-            if tint.finish == Finish::Flat {
-                tint.finish = Finish::Line;
             }
         };
 
         match self {
             Self::Fill { tint, .. } => ground(tint),
             Self::Border { tint, width, .. } if *width > THICKEST_LINE => ground(tint),
-            Self::Border { tint, .. } => edge(tint),
 
             Self::Moving(moving) => match moving {
                 Moving::Gliding { tint, .. }
                 | Moving::Joined { tint, .. }
                 | Moving::Unfolding { tint, .. }
-                | Moving::Glow { tint, .. }
-                | Moving::Card { tint, .. } => ground(tint),
+                | Moving::Card { tint, .. }
+                | Moving::Growing { tint, .. } => ground(tint),
 
-                Moving::Growing { tint, line, .. } => {
+                Moving::Glow { tint, .. } => {
                     ground(tint);
-                    edge(line);
+                    tint.finish = tint.finish.lying_on_itself();
                 }
 
                 Moving::Swelling { tint, lit, .. } => {
