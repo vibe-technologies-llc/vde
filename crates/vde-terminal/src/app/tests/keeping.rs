@@ -75,6 +75,7 @@ fn asked(keeper: &Arc<Keeper>, folder: &Path) -> Window {
 
 fn that_restore() -> Settings {
     let mut settings = Settings::default();
+
     settings.terminal.restores = true;
 
     settings

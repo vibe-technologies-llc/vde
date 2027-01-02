@@ -1,6 +1,7 @@
 pub mod about;
 pub mod accent;
 pub mod animations;
+pub mod app_list;
 pub mod appearance;
 pub mod beginning;
 mod bluetooth;

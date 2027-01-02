@@ -992,9 +992,11 @@ fn a_press_on_add_setting_opens_the_list_of_settings() {
     let first = id(&window, 0);
 
     asks(&mut window, Asked::Open(first));
+
     assert_eq!(window.raised(), None);
 
     presses(&mut window, "window rule add");
+
     assert!(window.raised().is_some());
 }
 

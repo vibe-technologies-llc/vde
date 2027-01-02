@@ -1751,6 +1751,7 @@ mod tests {
         for count in [2, 3, 12] {
             let mut folds = Folds::default();
             let mut tabs = many(count);
+
             let last = tabs.open()[count - 1].id;
 
             tabs.focus(last);

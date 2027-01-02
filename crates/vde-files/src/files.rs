@@ -2866,6 +2866,7 @@ mod tests {
 
         while window.app().shown().path() != Path::new("/usr") {
             assert!(began.elapsed() < PATIENCE);
+
             thread::sleep(Duration::from_millis(5));
             window.hears_what_is_posted();
         }
