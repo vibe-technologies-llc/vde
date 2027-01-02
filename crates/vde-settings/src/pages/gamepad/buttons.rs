@@ -22,7 +22,7 @@ use crate::{
 };
 
 const AROUND: f32 = 14.0;
-const MINI_WIDE: f32 = 220.0;
+const MINI_WIDE: f32 = 278.0;
 const MINI_TALL: f32 = 132.0;
 
 pub fn fill(
