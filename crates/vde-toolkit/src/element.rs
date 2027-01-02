@@ -666,8 +666,6 @@ pub enum Ground {
     Well,
     Strip,
     Foot,
-    Window,
-    AboveTheFoot,
     Band,
     WarningBand,
     Warning,

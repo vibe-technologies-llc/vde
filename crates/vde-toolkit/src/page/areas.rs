@@ -11,7 +11,6 @@ use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 pub const CARD: f32 = 10.0;
 const BUTTON: f32 = 7.0;
 const WELL: f32 = 8.0;
-const WINDOW: f32 = 12.0;
 const INSIDE_A_ROW: f32 = 3.0;
 const TOWARDS_THE_TEXT: f32 = 0.06;
 const EDGE_OF_WHAT_IS_WRITTEN: f32 = 3.0;
@@ -37,8 +36,7 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
             }
         }
 
-        Ground::Bar | Ground::Stage | Ground::Foot | Ground::Window | Ground::Band => wear.bar,
-        Ground::AboveTheFoot => wear.ground,
+        Ground::Bar | Ground::Stage | Ground::Foot | Ground::Band => wear.bar,
         Ground::WarningBand => mixed(wear.bar, wear.warning, 0.11),
         Ground::Card | Ground::Strip => wear.raised,
         Ground::Opened => ground_of_what_is_opened(wear),
@@ -111,7 +109,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Ground::Card | Ground::Stage | Ground::Strip => CARD,
             Ground::Opened | Ground::Well | Ground::Warning => WELL,
             Ground::Button => BUTTON,
-            Ground::Window | Ground::AboveTheFoot => WINDOW,
         });
 
         let rest = if area.is_chosen {
@@ -135,10 +132,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         } else {
             rect
         };
-
-        if area.ground == Ground::Window {
-            self.on.shade(rect, self.on.of(44.0), 0.34);
-        }
 
         let behind = if area.is_chosen && self.has_one_mark() {
             let ground = ground_of(area.ground, &wear, self.behind);
@@ -200,23 +193,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.fill(edge, line, 0.0);
-        }
-
-        if area.ground == Ground::AboveTheFoot {
-            let (thin, round) = (self.on.thin(), radius.min(rect.height));
-            let square = Rect {
-                y: rect.bottom() - round,
-                height: round,
-                ..rect
-            };
-            let edge = Rect {
-                y: rect.bottom() - thin,
-                height: thin,
-                ..rect
-            };
-
-            self.on.fill(square, rest, 0.0);
-            self.on.fill(edge, wear.line, 0.0);
         }
 
         if area.ground == Ground::Foot {
@@ -330,10 +306,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.lies_on = lay_on;
         self.ground_ends_at = outer_end;
         self.behind = outer;
-
-        if area.ground == Ground::Window {
-            self.on.border(rect, wear.line, radius, self.on.thin());
-        }
 
         if can_be_pressed {
             let ring = self.on.of(INSIDE_A_ROW);
