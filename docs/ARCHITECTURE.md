@@ -1648,6 +1648,8 @@ use, and the session manager links that one to the camera it names. Each picture
 shown so, and laid where the window takes the newest one; one that was not taken in time is replaced, and the window is told once. A window
 that is hidden closes the stream, unless a film is being made. A film is coded from those pictures as one of the screen is (`Filmer::film_pixels`), on
 a third thread that is passed by sooner than it holds anything up, and is written by `vde-filming` as films of the screen are.
+What the camera can be told (`dials.rs`) becomes the line of values below the picture (`values.rs`), and only what it tells of stands there. A slid value is sent to it with each step and turns its "Auto" off first, as most cameras refuse a value while
+they set it themselves. The pictures in the strip of what was taken are read small, one after another, on a thread of their own (`thumbs.rs`): of a film the one the file manager made, and its length from its `mvhd` alone.
 
 **A picture taken of the screen holds the codes that were drawn.** What is written in sRGB, in files and in films, is the signal for
 gamma 2.2, so a window that says nothing is captured code for code, and a file made of it says nothing either and is shown as it was.

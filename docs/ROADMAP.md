@@ -16,11 +16,11 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the camera, fonts and the PDF reader, the color picker, the
+- Begun: fonts and the PDF reader, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
-  Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal (done); camera,
+  Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera (done);
   backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 
 ## 1. What goes wrong today
@@ -262,8 +262,7 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
 - [M] `vde-camera` tried with real cameras, built in and on USB: what its node tells of sizes, rates and controls, pictures in YUY2, NV12 and MJPEG, a camera
   held by another program, one that is unplugged while it films, and a film heard with sound and picture together.
 - [S] `vde-camera`: a film is looked at in the window itself and played by the controls of `vde-play`, once there is one. It is opened in the person's player now.
-- [S] `vde-camera`: while it films, the bar goes down to the edge after 3 s without the pointer. The card grows out of its button, and a picture that was taken
-  glides into the corner.
+- [S] `vde-camera`: a picture that was taken glides into the corner.
 - [S] `vde-calculator`: amounts of money turned into other currencies, once rates can be had without asking the network.
 - [S] `vde-calculator` kept on top of other windows by Ctrl+T, which needs a way for a program to ask that for a window of its own.
 - [M] `vde-toolkit`: a dialog that is a window of its own and stays while the window behind it is used, which needs a second surface drawn from

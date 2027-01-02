@@ -306,6 +306,12 @@ thin rails, and lie flat.
 - **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
   corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
   the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. Between two of them the page is round at both. An app draws no line of its own there.
+- **A word in the title bar** (`App::title_word`) stands after the name of the app and says what the whole window shows, such as the camera in use. The name is then `faint`, the word `text`, and its caret opens the
+  others. It has no caret while there is nothing to choose or it cannot be changed.
+- **Values under a picture** stand in one line of 54 at the lower edge: each is its name in `faint` above and what it is set to with a caret below. One of a few things opens a menu. A number opens a card of 250 to 270
+  with a slider, its name and, where the device can set it by itself, "Auto". Both open upwards over the picture (`App::opens_above`), so that what is slid is seen in it at once. What does not fit lies behind "…" at the end. A value keeps the
+  width of its widest text, so nothing beside it moves while it is slid.
+- **Pages in a column too narrow for their words side by side** stand below each other (`Element::Segmented` does so by itself), and Up and Down go through them.
 - **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands 12 below what is above it and 5 above its rows, the first as well as
   those further down. With larger text its middle stays 20 below. So the first name is in line with the toolbar beside it, and nothing is empty above it. Where a field or a row is the first thing, it stands as far from the top as from the side.
 - **Entries of a sidebar lie close**, 34 each and 46 with a bar below the name. The chosen one is written in the accent on the accent at a fifth, no bolder than the others.
