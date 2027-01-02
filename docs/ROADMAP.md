@@ -28,7 +28,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
   the kernel's lockdown from System security; for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
-  kept awake; web seeds and peers of the same house in `vde-fetching`.
+  kept awake; web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`.
 
 ## 1. What goes wrong today
 
