@@ -15,8 +15,8 @@ use vde_core::{Edge, Turn};
 use vde_theme::Appearance;
 
 use crate::{
-    Codec, DeviceSound, Does, Hearing, Magnifier, Numbered, Numbers, OwnText, Power, Rule,
-    Settings, SideBySide, VERSION,
+    Codec, DeviceSound, Does, Hearing, Magnifier, Numbered, Numbers, OwnText, Panel, Part, Power,
+    Rule, Settings, SideBySide, VERSION,
     error::{Error, Result},
     gamepads::{AxisRange, StickSettings, TriggerRange, TriggerSettings},
     lock::Lock,
@@ -277,6 +277,21 @@ impl Settings {
             (
                 ["panel", "parts"],
                 unless_usual(&self.panel.parts, &usual.panel.parts),
+            ),
+            (
+                ["panel", "removed"],
+                self.panel
+                    .removed
+                    .as_ref()
+                    .map(|removed| names_of_the_items(removed)),
+            ),
+            (
+                ["panel", "desktops-as"],
+                unless_usual(&self.panel.desks_look, &usual.panel.desks_look),
+            ),
+            (
+                ["panel", "progress-as"],
+                unless_usual(&self.panel.progress_look, &usual.panel.progress_look),
             ),
             (
                 ["panel", "locked"],
@@ -1129,6 +1144,7 @@ impl Settings {
         self.write_the_hearing(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
         self.write_the_weather(file.as_table_mut());
+        self.write_the_items_of_the_taskbar(file.as_table_mut());
 
         for (name, screen) in &self.screens {
             let scale = screen.scale.map(Value::from);
@@ -1179,6 +1195,117 @@ impl Settings {
         }
 
         file
+    }
+
+    fn write_the_items_of_the_taskbar(&self, file: &mut Table) {
+        const APPS: &str = "app";
+        const OWN: &str = "own";
+
+        let usual = Panel::default();
+        let Panel {
+            clock,
+            apps,
+            tray,
+            player,
+            own_apps,
+            own,
+            ..
+        } = &self.panel;
+
+        put_all(
+            file,
+            ["panel", "clock"],
+            vec![
+                ("shows", unless_usual(&clock.shows, &None)),
+                ("date", unless_usual(&clock.date, &usual.clock.date)),
+                ("seconds", unless_usual(&clock.has_seconds, &false)),
+                ("week-number", unless_usual(&clock.has_the_week, &false)),
+                ("date-below", unless_usual(&clock.is_in_two_lines, &false)),
+                ("second-zone", clock.second_zone.as_deref().map(Value::from)),
+                ("size", unless_usual(&clock.size, &usual.clock.size)),
+            ],
+        );
+        put_all(
+            file,
+            ["panel", "apps"],
+            vec![
+                ("badges", unless_usual(&apps.has_badges, &true)),
+                ("progress", unless_usual(&apps.shows_progress, &true)),
+                (
+                    "middle-click",
+                    unless_usual(&apps.middle_click, &usual.apps.middle_click),
+                ),
+            ],
+        );
+        put_all(
+            file,
+            ["panel", "tray"],
+            vec![
+                (
+                    "battery-percent",
+                    unless_usual(&tray.tells_the_battery, &usual.tray.tells_the_battery),
+                ),
+                (
+                    "unfolds",
+                    unless_usual(&tray.unfolds_in_the_bar, &usual.tray.unfolds_in_the_bar),
+                ),
+            ],
+        );
+        put_all(
+            file,
+            ["panel", "player"],
+            vec![
+                ("title", unless_usual(&player.shows_the_title, &true)),
+                (
+                    "buttons",
+                    unless_usual(&player.buttons, &usual.player.buttons),
+                ),
+            ],
+        );
+
+        let set_up: Vec<_> = own_apps.iter().filter(|(_, app)| !app.is_usual()).collect();
+
+        if let Some(panel) = table_in(file, "panel", !set_up.is_empty())
+            && let Some(known) = table_in(panel, APPS, !set_up.is_empty())
+        {
+            let gone: Vec<String> = known
+                .iter()
+                .map(|(id, _)| id.to_owned())
+                .filter(|id| !set_up.iter().any(|(known, _)| *known == id))
+                .collect();
+
+            for id in gone {
+                known.remove(&id);
+            }
+
+            for (id, app) in &set_up {
+                let Some(table) = table_in(known, id, true) else {
+                    continue;
+                };
+
+                for (key, value) in [
+                    ("title", app.shows_its_title.map(Value::from)),
+                    ("name", app.name.as_deref().map(Value::from)),
+                    ("icon", app.icon.as_deref().map(Value::from)),
+                    ("badge", app.has_a_badge.map(Value::from)),
+                    ("middle-click", unless_usual(&app.middle_click, &None)),
+                ] {
+                    put(table, key, value);
+                }
+            }
+        }
+
+        if let Some(panel) = table_in(file, "panel", !own.is_empty()) {
+            let tables: ArrayOfTables = own.iter().filter_map(as_a_table).collect();
+
+            if tables.is_empty() {
+                panel.remove(OWN);
+            } else if panel.get(OWN).map(ToString::to_string)
+                != Some(Item::ArrayOfTables(tables.clone()).to_string())
+            {
+                panel.insert(OWN, Item::ArrayOfTables(tables));
+            }
+        }
     }
 
     fn write_the_magnifier(&self, file: &mut Table) {
@@ -2081,8 +2208,12 @@ fn tables_of_each(rules: &[Rule], written: &mut Vec<(Table, Rule)>) -> Vec<Optio
     found
 }
 
-fn as_a_table(rule: &Rule) -> Option<Table> {
-    Some(to_document(rule).ok()?.as_table().clone())
+fn as_a_table<T: Serialize>(told: &T) -> Option<Table> {
+    Some(to_document(told).ok()?.as_table().clone())
+}
+
+fn names_of_the_items(items: &[Part]) -> Value {
+    Value::from(items.iter().map(ToString::to_string).collect::<Array>())
 }
 
 fn rewrite(table: &mut Table, before: &Rule, rule: &Rule) {
@@ -2361,6 +2492,10 @@ mod tests {
         Tenths, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
         TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange, TriggerSettings, Turns,
         Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
+        taskbar::{
+            self, ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnApp, OwnItem,
+            PlayerButtons, ProgressLook,
+        },
     };
 
     struct Folder(PathBuf);
@@ -2419,6 +2554,57 @@ mod tests {
         assert_eq!(
             Settings::parsed(path, &emptied).unwrap().0.weather,
             Weather::default()
+        );
+    }
+
+    #[test]
+    fn what_is_set_up_of_each_item_of_the_taskbar_is_read_again_and_gone_once_it_is_as_at_first() {
+        let path = Path::new("settings.toml");
+        let mut settings = Settings::default();
+
+        let panel = &mut settings.panel;
+
+        panel.removes(Part::Desks);
+        panel.moves(Part::Time, 0);
+        panel.clock.has_seconds = true;
+        panel.clock.second_zone = Some("Asia/Tokyo".to_owned());
+        panel.apps.middle_click = MiddleClick::Close;
+        panel.tray.tells_the_battery = true;
+        panel.player.buttons = PlayerButtons::All;
+        panel.desks_look = DesksLook::Numbers;
+        panel.own_apps.insert(
+            "org.heron.Heron".to_owned(),
+            OwnApp {
+                name: Some("Web".to_owned()),
+                has_a_badge: Some(false),
+                ..OwnApp::default()
+            },
+        );
+
+        let own = panel.adds_an_own(OwnItem {
+            name: "Posters".to_owned(),
+            opens: "/home/somebody/Posters".to_owned(),
+            is_a_folder: true,
+            ..OwnItem::default()
+        });
+
+        panel.moves(own.unwrap(), 2);
+
+        let written = settings.edited(path, "").unwrap();
+        let (mut again, skipped) = Settings::parsed(path, &written).unwrap();
+
+        assert!(skipped.is_empty());
+        assert_eq!(again.panel, settings.panel, "{written}");
+        assert_eq!(again.edited(path, &written).unwrap(), written);
+
+        again.panel.has_items_as_at_first();
+
+        let emptied = again.edited(path, &written).unwrap();
+
+        assert_eq!(
+            Settings::parsed(path, &emptied).unwrap().0.panel,
+            Panel::default(),
+            "{emptied}"
         );
     }
 
@@ -2737,6 +2923,46 @@ mod tests {
                 never_shown: vec!["vde:clipboard".to_owned()],
                 icon_order: vec!["tray-program".to_owned()],
                 parts: vec![Part::Windows, Part::Space, Part::Time],
+                removed: Some(vec![Part::Desks]),
+                clock: taskbar::Clock {
+                    shows: Some(ClockShows::Time),
+                    date: DateLook::Numbers,
+                    has_seconds: true,
+                    has_the_week: true,
+                    is_in_two_lines: true,
+                    second_zone: Some("Asia/Tokyo".to_owned()),
+                    size: LetterSize::Large,
+                },
+                apps: taskbar::Apps {
+                    has_badges: false,
+                    shows_progress: false,
+                    middle_click: MiddleClick::Close,
+                },
+                own_apps: BTreeMap::from([(
+                    "heron".to_owned(),
+                    OwnApp {
+                        shows_its_title: Some(true),
+                        ..OwnApp::default()
+                    },
+                )]),
+                tray: taskbar::Tray {
+                    tells_the_battery: true,
+                    unfolds_in_the_bar: true,
+                },
+                player: taskbar::Player {
+                    shows_the_title: false,
+                    buttons: PlayerButtons::All,
+                },
+                desks_look: DesksLook::Numbers,
+                progress_look: ProgressLook::Curve,
+                own: vec![OwnItem {
+                    number: 1,
+                    name: "Posters".to_owned(),
+                    icon: "folder".to_owned(),
+                    opens: "/posters".to_owned(),
+                    is_a_folder: true,
+                    shows_its_name: true,
+                }],
                 is_locked: true,
             },
             desks: Desks {

@@ -314,9 +314,9 @@ fn at_most(settings: &Settings) -> usize {
 fn bell(settings: &Settings) -> Option<Edge> {
     settings
         .panel
-        .parts
+        .items()
         .iter()
-        .any(|part| matches!(part, Part::Signs | Part::Day | Part::Time))
+        .any(|part| matches!(part, Part::Signs | Part::Time))
         .then_some(settings.panel.edge)
 }
 

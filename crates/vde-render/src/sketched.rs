@@ -371,7 +371,10 @@ impl<'a> Drawing<'_, 'a> {
                 }
 
                 Shape::Sample(sample) => {
-                    if !self.fonts.is_installed(&sample.family) && sample.file.is_none() {
+                    let is_ours = sample.family.is_empty();
+
+                    if !is_ours && !self.fonts.is_installed(&sample.family) && sample.file.is_none()
+                    {
                         continue;
                     }
 
@@ -379,7 +382,11 @@ impl<'a> Drawing<'_, 'a> {
                     let voice = Voice {
                         weight: sample.weight,
                         ..Voice::of(
-                            Family::Named(Arc::clone(&sample.family)),
+                            if is_ours {
+                                Family::Interface
+                            } else {
+                                Family::Named(Arc::clone(&sample.family))
+                            },
                             sample.pixels * *scale,
                         )
                         .slanted_if(sample.is_slanted)

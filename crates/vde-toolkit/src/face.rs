@@ -1950,6 +1950,7 @@ impl<A: App> Face<A> {
                 is_adrift: self.afloat.is_gliding(),
                 shows_live_windows: false,
                 peeked: self.peeked_tile(),
+                previewed: self.peeking.shown(),
                 marked: self.marked(),
                 is_heard: self.is_heard,
                 widened: self.widened(),

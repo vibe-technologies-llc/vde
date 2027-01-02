@@ -2,8 +2,10 @@ use std::time::{Duration, Instant};
 
 use vde_core::Picture;
 use vde_status::{Play, Playing, Timeline};
+use vde_taskbar::{Press, Song};
 use vde_toolkit::{
     Area, Chip, Element, Mark, Music, Quick, Row, RowEnd, Seek, Square, Text, Tone,
+    config::taskbar::Player as PlayerLook,
     widgets::{Icon, Size},
 };
 
@@ -204,33 +206,24 @@ pub fn cover_of(playing: &Playing) -> Option<Drawing> {
     })
 }
 
-pub fn music(playing: &Playing, faces: Option<&Faces>) -> Music<Message> {
-    let (icon, told) = if playing.is_playing {
-        (Icon::Paused, words::pause())
-    } else {
-        (Icon::Playing, words::play())
+pub fn music(playing: &Playing, look: &PlayerLook, faces: Option<&Faces>) -> Music<Message> {
+    let song = Song {
+        title: playing.title.clone(),
+        cover: picture_of(playing, faces),
+        is_playing: playing.is_playing,
+        has_a_previous: playing.has_a_previous,
+        has_a_next: playing.has_a_next,
     };
 
-    Music {
-        cover: picture_of(playing, faces),
-        told: playing.title.clone(),
-        leaf: quick::NAME,
-        buttons: vec![
-            Square {
-                icon,
-                means: Some(Message::Play(playing.player.clone(), Play::PlayOrPause)),
-                told: told.to_owned(),
-            },
-            Square {
-                icon: Icon::Forward,
-                means: playing
-                    .has_a_next
-                    .then(|| Message::Play(playing.player.clone(), Play::Next)),
-                told: words::next_one().to_owned(),
-            },
-        ],
-        carried: None,
-    }
+    vde_taskbar::music(song, look, quick::NAME, |press| {
+        let play = match press {
+            Press::Previous => Play::Previous,
+            Press::PlayOrPause => Play::PlayOrPause,
+            Press::Next => Play::Next,
+        };
+
+        Message::Play(playing.player.clone(), play)
+    })
 }
 
 fn transport(playing: &Playing) -> Element<Message> {

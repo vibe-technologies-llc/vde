@@ -22,9 +22,14 @@ pub(super) struct Peeking {
     leaves: Option<Instant>,
     closed: Option<Instant>,
     spent: Option<u64>,
+    shown: Option<u64>,
 }
 
 impl Peeking {
+    pub(super) const fn shown(&self) -> Option<u64> {
+        self.shown
+    }
+
     pub(super) fn due(&self) -> Option<Instant> {
         self.waits
             .map(|(_, due)| due)
@@ -36,6 +41,7 @@ impl Peeking {
     pub(super) const fn has_closed(&mut self, now: Instant) {
         self.closed = Some(now);
         self.leaves = None;
+        self.shown = None;
     }
 
     fn is_warm(&self, now: Instant) -> bool {
@@ -54,7 +60,7 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn keeps_what_is_below(&self) -> bool {
-        self.is_live_below() || self.is_showing_windows()
+        self.is_showing_windows()
     }
 
     pub(super) const fn peeked_tile(&self) -> Option<u64> {
@@ -104,6 +110,8 @@ impl<A: App> Face<A> {
             return;
         }
 
+        self.show_large_what_is_reached();
+
         let under = self.tile_that_shows_windows_at(self.pointed);
 
         if self.peeking.spent != under {
@@ -141,6 +149,29 @@ impl<A: App> Face<A> {
         }
     }
 
+    fn show_large_what_is_reached(&mut self) {
+        if !self.is_showing_windows() {
+            return;
+        }
+
+        let is_a_window = |who: &u64| matches!(self.deed(*who), Some(Deed::Preview { .. }));
+        let focused = self.focused.filter(|_| self.is_led_by_keys);
+        let pointed = || {
+            let (x, y) = self.pointed?;
+
+            self.page.at(x, y).map(|target| target.who)
+        };
+
+        let Some(reached) = focused.or_else(pointed).filter(is_a_window) else {
+            return;
+        };
+
+        if self.peeking.shown != Some(reached) {
+            self.peeking.shown = Some(reached);
+            self.is_stale = true;
+        }
+    }
+
     pub(super) fn peek_when_due(&mut self, now: Instant) {
         if let Some((who, _)) = self.peeking.waits.take_if(|(_, due)| *due <= now)
             && self.over.is_none()
@@ -168,6 +199,7 @@ impl<A: App> Face<A> {
 
         self.peeking.waits = None;
         self.peeking.leaves = None;
+        self.peeking.shown = None;
         self.leave_what_is_raised();
         self.say(chosen, now);
 
@@ -198,6 +230,7 @@ impl<A: App> Face<A> {
 
         open.turns_to(who, beside);
         self.peeking.waits = None;
+        self.peeking.shown = None;
         self.scrolled = 0.0;
         self.forgets_what_was_there();
         self.say(chosen, now);
@@ -330,6 +363,7 @@ impl<A: App> Face<A> {
         let margin = self.measure_for_the_page().of(AROUND_WHAT_IS_SHOWN);
 
         self.focused = Some(who);
+        self.peeking.shown = Some(who);
         self.is_led_by_keys = true;
         self.scrolled = self.page.scrolled_to_show(who, margin);
     }

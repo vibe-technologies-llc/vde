@@ -152,16 +152,6 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn follow_raised_owner(&mut self, page: Option<&Page<A::Message>>) -> bool {
-        if self.is_live_below() {
-            let beside = self.beside(self.room.window);
-
-            if let Some(Over::Leaf(open)) = &mut self.over {
-                open.beside = Some(beside);
-            }
-
-            return false;
-        }
-
         if let Some(Over::Leaf(open)) = &mut self.over {
             if open.beside.is_some() {
                 let (who, name) = (open.who, open.name);
@@ -388,10 +378,6 @@ impl<A: App> Face<A> {
                 self.raise_a_leaf(leaf, who, Some(self.beside(rect)));
             }
 
-            None if self.app.leaves_below_live(leaf) => {
-                self.raise_a_leaf(leaf, 0, Some(self.beside(self.room.window)));
-            }
-
             None if self.stands_dialogs_apart && !self.app.is_a_list(leaf) => {
                 self.stand_a_leaf_apart(leaf);
             }
@@ -452,10 +438,6 @@ impl<A: App> Face<A> {
             && !self.only_fades
             && self.stretched().is_none()
             && matches!(&self.over, Some(Over::Leaf(open)) if !open.is_of_windows())
-    }
-
-    pub(super) fn is_live_below(&self) -> bool {
-        matches!(&self.over, Some(Over::Leaf(open)) if self.app.leaves_below_live(open.name))
     }
 
     pub(super) const fn is_covered(&self) -> bool {
@@ -881,6 +863,7 @@ impl<A: App> Face<A> {
                         is_adrift: false,
                         shows_live_windows: self.shows_live_windows,
                         peeked: None,
+                        previewed: self.peeking.shown(),
                         marked: self.marked_on_the_leaf(),
                         is_heard: self.is_heard,
                     },

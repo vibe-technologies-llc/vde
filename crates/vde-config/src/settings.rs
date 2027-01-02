@@ -34,6 +34,10 @@ use crate::{
     session::Session,
     sound::Sound,
     tablets::{DrawingTablet, Touchscreen},
+    taskbar::{
+        Apps, Clock, DesksLook, OwnApp, OwnItem, Part, Player, ProgressLook, Tray,
+        usually_behind_the_arrow,
+    },
     understood::{Skipped, understood},
     weather::Weather,
 };
@@ -67,8 +71,9 @@ enum EdgeName {
 #[serde(rename_all = "kebab-case")]
 pub enum Buttons {
     Names,
-    #[default]
     Icons,
+    #[default]
+    OnlyTheActive,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -94,27 +99,6 @@ pub struct Desks {
     pub are_apart: bool,
     #[serde(rename = "follow-the-window")]
     pub follows_the_window: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Part {
-    Start,
-    #[serde(rename = "desktops")]
-    Desks,
-    Windows,
-    Space,
-    SecondSpace,
-    Line,
-    Search,
-    ShowTheDesktop,
-    AllWindows,
-    StaysLit,
-    Clipboard,
-    Keyboard,
-    Signs,
-    Day,
-    Time,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -188,6 +172,18 @@ pub struct Panel {
     pub icon_order: Vec<String>,
     #[serde(deserialize_with = "known::each_once")]
     pub parts: Vec<Part>,
+    pub removed: Option<Vec<Part>>,
+    pub clock: Clock,
+    pub apps: Apps,
+    #[serde(rename = "app")]
+    pub own_apps: BTreeMap<String, OwnApp>,
+    pub tray: Tray,
+    pub player: Player,
+    #[serde(rename = "desktops-as")]
+    pub desks_look: DesksLook,
+    #[serde(rename = "progress-as")]
+    pub progress_look: ProgressLook,
+    pub own: Vec<OwnItem>,
     #[serde(rename = "locked")]
     pub is_locked: bool,
 }
@@ -1289,7 +1285,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             edge: Edge::Bottom,
-            thickness: 48,
+            thickness: 44,
             floats: true,
             makes_way: true,
             hides: Hiding::Never,
@@ -1300,42 +1296,22 @@ impl Default for Panel {
             is_stacked: true,
             shows_previews: true,
             pinned: Vec::new(),
-            put_away: Vec::new(),
+            put_away: usually_behind_the_arrow(),
             never_shown: Vec::new(),
             icon_order: Vec::new(),
-            parts: vec![
-                Part::Start,
-                Part::Windows,
-                Part::Space,
-                Part::Keyboard,
-                Part::Clipboard,
-                Part::Signs,
-                Part::Day,
-                Part::Time,
-            ],
+            parts: Part::USUALLY.to_vec(),
+            removed: None,
+            clock: Clock::default(),
+            apps: Apps::default(),
+            own_apps: BTreeMap::new(),
+            tray: Tray::default(),
+            player: Player::default(),
+            desks_look: DesksLook::default(),
+            progress_look: ProgressLook::default(),
+            own: Vec::new(),
             is_locked: false,
         }
     }
-}
-
-impl Part {
-    pub const IN_ORDER: [Self; 15] = [
-        Self::Start,
-        Self::Search,
-        Self::AllWindows,
-        Self::Desks,
-        Self::Line,
-        Self::SecondSpace,
-        Self::Windows,
-        Self::Space,
-        Self::StaysLit,
-        Self::Keyboard,
-        Self::Clipboard,
-        Self::Signs,
-        Self::Day,
-        Self::Time,
-        Self::ShowTheDesktop,
-    ];
 }
 
 impl OwnSign {
@@ -1399,21 +1375,6 @@ impl Panel {
                 kept.push(id.to_owned());
             }
         }
-    }
-
-    pub fn turn(&mut self, part: Part) {
-        if self.parts.contains(&part) {
-            self.parts.retain(|shown| *shown != part);
-            return;
-        }
-
-        let before = Part::IN_ORDER.iter().take_while(|known| **known != part);
-        let at = before
-            .filter_map(|known| self.parts.iter().position(|shown| shown == known))
-            .max()
-            .map_or(0, |last| last + 1);
-
-        self.parts.insert(at, part);
     }
 }
 
@@ -1853,7 +1814,10 @@ mod tests {
 
     #[test]
     fn an_icon_is_shown_always_behind_the_arrow_or_never_and_only_one_of_them() {
-        let mut panel = Panel::default();
+        let mut panel = Panel {
+            put_away: Vec::new(),
+            ..Panel::default()
+        };
 
         for shows in [
             Shows::BehindTheArrow,

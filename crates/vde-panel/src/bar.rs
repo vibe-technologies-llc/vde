@@ -2,10 +2,17 @@ use std::{collections::HashMap, rc::Rc, time::Instant};
 
 use vde_core::Modifiers;
 use vde_status::Sound;
+use vde_taskbar::{
+    Own, clock, icon_of_an_own, name_of as name_of_an_item, name_of_an_own, own_tile, pressed,
+    shows_the_title_of,
+};
 use vde_toolkit::{
-    DeskTile, Dock, Docked, Half, Knob, Menus, Music, Ordered, Shuffle, Sign, Small, Tile, Told,
-    Tone, Turned,
-    config::{Buttons, Console, Layout, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows},
+    DeskTile, Desktops, Dock, Docked, Half, Knob, Menus, OnAMap, Ordered, Shuffle, Sign, Small,
+    Tile, Told, Tone, Turned,
+    config::{
+        Console, Layout, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows,
+        taskbar::{DesksLook, MiddleClick},
+    },
     wayland::{Desks, OpenWindow, StuckKeys},
     widgets::Icon,
 };
@@ -14,118 +21,93 @@ use vde_words::common;
 use crate::{
     Message, Panel,
     emblems::Arrow,
-    faces::Known,
+    faces::{Drawing, Known},
     is_upright,
-    menus::{entry, menu_of},
+    menus::{Menu, entry, menu_of, menu_of_an_item},
     missed, name_of,
     playing::music,
     stacks::Stack,
     start,
     staying_lit::{self, BY_THE_PERSON},
-    thickness_of, words,
+    thickness_of, title_of, words,
 };
 
 impl Panel {
     pub fn bar(&self) -> Dock<Message> {
-        let parts = &self.settings.panel.parts;
-        let mut docked: Vec<Docked<Message>> = Vec::new();
-        let mut place = 0;
-
-        while let Some(part) = parts.get(place) {
-            let following = &parts[place + 1..];
-
-            match part {
-                Part::Start => docked.push(Docked::Knob(Knob {
-                    icon: Icon::Start,
-                    told: words::programs().to_owned(),
-                    leaf: start::NAME,
-                })),
-
-                Part::Desks => docked.extend(self.pager()),
-
-                Part::Windows => {
-                    let tiles = self.tiles();
-
-                    let is_beside_a_knob =
-                        matches!(docked.last(), Some(Docked::Knob(_) | Docked::Desks(_)));
-
-                    if is_beside_a_knob && !tiles.is_empty() {
-                        docked.push(Docked::Parting);
-                    }
-
-                    docked.extend(tiles);
-                }
-
-                Part::Space | Part::SecondSpace => docked.push(Docked::Space),
-                Part::Line => docked.push(Docked::Parting),
-                Part::Search => docked.push(search()),
-                Part::ShowTheDesktop => docked.push(show_the_desktop()),
-                Part::AllWindows => docked.push(all_windows()),
-                Part::StaysLit => docked.push(stays_lit()),
-
-                Part::Keyboard | Part::Clipboard if stands_among_the_signs(following) => {}
-
-                Part::Keyboard => docked.extend(self.keyboard()),
-
-                Part::Clipboard => {
-                    let arrow = self.arrow();
-                    let is_behind =
-                        arrow.taskbar.shows(OwnSign::Clipboard.id()) == Shows::BehindTheArrow;
-                    let has_its_own_arrow = !parts.contains(&Part::Signs)
-                        && (is_behind || self.is_dragging(OwnSign::Clipboard));
-
-                    docked.extend(has_its_own_arrow.then(|| arrow.sign()));
-                    docked.extend(clipboard_behind(&arrow));
-                }
-
-                Part::Signs => {
-                    let clocks = how_many_clocks(following);
-                    let clock = self.clock(&following[..clocks]);
-                    let arrow = self.arrow();
-                    let among = parts[..place]
-                        .iter()
-                        .rposition(|part| !is_a_small_one(*part))
-                        .map_or(0, |last| last + 1);
-
-                    docked.extend(self.alerts());
-                    docked.extend(
-                        self.shelf
-                            .signs(&arrow, |drawing| self.faces.as_ref()?.drawn(drawing)),
-                    );
-
-                    for part in &parts[among..place] {
-                        docked.extend(match part {
-                            Part::Keyboard => self.keyboard(),
-                            _ => clipboard_behind(&arrow),
-                        });
-                    }
-
-                    docked.extend(self.music());
-                    docked.push(Docked::Halves(self.halves(clock)));
-                    place += clocks;
-                }
-
-                Part::Day | Part::Time => {
-                    let clocks = how_many_clocks(&parts[place..]);
-
-                    if let Some(clock) = self.clock(&parts[place..place + clocks]) {
-                        docked.push(Docked::Halves(vec![Half {
-                            leaf: missed::NAME,
-                            parts: vec![clock],
-                        }]));
-                    }
-
-                    place += clocks - 1;
-                }
-            }
-
-            place += 1;
-        }
+        let menu = self.what_the_bar_offers();
+        let parts = self
+            .settings
+            .panel
+            .items()
+            .into_iter()
+            .flat_map(|part| self.item(part, &menu))
+            .collect();
 
         Dock {
             thick: thickness_of(&self.settings) as f32,
             edge: self.settings.panel.edge,
-            parts: docked,
+            parts,
+        }
+    }
+
+    fn item(&self, part: Part, of_the_bar: &Rc<Menu>) -> Vec<Docked<Message>> {
+        let menu = || menu_of_an_item(part, of_the_bar);
+
+        match part {
+            Part::Start => vec![Docked::Knob(Knob {
+                icon: Icon::Start,
+                told: words::start_menu().to_owned(),
+                leaf: start::NAME,
+                menu: Some(menu()),
+            })],
+
+            Part::Desks => self.pager(menu()).into_iter().collect(),
+            Part::Windows => self.tiles(),
+            Part::Space | Part::SecondSpace | Part::Spacer(_) => vec![Docked::Space],
+            Part::Line | Part::Separator(_) => vec![Docked::Parting],
+            Part::Search => vec![pressed(
+                part,
+                "search",
+                common::search(),
+                Message::Search,
+                Some(menu()),
+            )],
+
+            Part::ShowTheDesktop => vec![pressed(
+                part,
+                "show the desktop",
+                words::show_the_desktop(),
+                Message::ShowTheDesktop,
+                Some(menu()),
+            )],
+
+            Part::AllWindows => vec![pressed(
+                part,
+                "all windows",
+                words::show_all_windows(),
+                Message::ShowAllWindows,
+                Some(menu()),
+            )],
+
+            Part::StaysLit => vec![stays_lit(menu())],
+            Part::Keyboard => self.keyboard(&menu()).into_iter().collect(),
+            Part::Clipboard => self.clipboard(menu()).into_iter().collect(),
+
+            Part::Progress => self
+                .at_work
+                .item(self.settings.panel.progress_look, menu())
+                .into_iter()
+                .collect(),
+
+            Part::Player => self.music(menu()).into_iter().collect(),
+            Part::Signs => self.tray(menu()),
+            Part::Status => vec![Docked::Half(Box::new(self.status_signs(menu())))],
+
+            Part::Day | Part::Time => {
+                vec![Docked::Half(Box::new(self.clock_and_what_waits(menu())))]
+            }
+
+            Part::Own(number) => self.own_item(number, menu()).into_iter().collect(),
         }
     }
 
@@ -141,12 +123,20 @@ impl Panel {
         Arrow {
             taskbar,
             is_unfolded: self.is_unfolded,
-            is_upright: is_upright(&self.settings),
+            edge: self.settings.panel.edge,
             is_dragging: self.dragged.is_some(),
-            has_own_signs_behind: OwnSign::ALL.into_iter().any(|sign| {
-                taskbar.shows(sign.id()) == Shows::BehindTheArrow && self.has_the_sign(sign)
-            }),
+            has_own_signs_behind: !self.own_signs_behind().is_empty(),
         }
+    }
+
+    pub fn own_signs_behind(&self) -> Vec<OwnSign> {
+        let taskbar = self.taskbar();
+
+        OwnSign::ALL
+            .into_iter()
+            .filter(|sign| taskbar.shows(sign.id()) == Shows::BehindTheArrow)
+            .filter(|sign| self.has_the_sign(*sign))
+            .collect()
     }
 
     fn is_dragging(&self, sign: OwnSign) -> bool {
@@ -156,144 +146,150 @@ impl Panel {
     }
 
     pub fn has_the_sign(&self, sign: OwnSign) -> bool {
-        let parts = &self.settings.panel.parts;
-        let has_signs = parts.contains(&Part::Signs);
+        let parts = self.settings.panel.items();
+        let has = |part| parts.contains(&part);
 
         match sign {
-            OwnSign::Music => has_signs && self.quick.in_the_bar(&self.playing).is_some(),
-            OwnSign::Clipboard => parts.contains(&Part::Clipboard),
-            OwnSign::Microphone => has_signs && self.status.sign_of_the_listener().is_some(),
-            OwnSign::LitScreen => has_signs && self.what_keeps_the_screens_lit().is_some(),
-            OwnSign::Bluetooth => has_signs && self.teeth.sign::<Message>().is_some(),
-            OwnSign::Network => has_signs && self.status.network().is_some(),
-            OwnSign::Sound => has_signs && self.status.sound().and_then(Sound::output).is_some(),
-            OwnSign::Drives => has_signs && self.plugged.is_there(),
-            OwnSign::Power => has_signs && self.status.has_a_sign_of_power(),
+            OwnSign::Music => has(Part::Player) && self.quick.in_the_bar(&self.playing).is_some(),
+            OwnSign::Clipboard => has(Part::Clipboard),
+            OwnSign::Drives => has(Part::Signs) && self.plugged.is_there(),
+
+            OwnSign::Microphone => {
+                has(Part::Status) && self.status.sign_of_the_listener().is_some()
+            }
+
+            OwnSign::LitScreen => has(Part::Status) && self.what_keeps_the_screens_lit().is_some(),
+
+            OwnSign::Bluetooth => has(Part::Status) && self.teeth.sign::<Message>().is_some(),
+            OwnSign::Network => has(Part::Status) && self.status.network().is_some(),
+            OwnSign::Power => has(Part::Status) && self.status.has_a_sign_of_power(),
+
+            OwnSign::Sound => {
+                has(Part::Status) && self.status.sound().and_then(Sound::output).is_some()
+            }
 
             OwnSign::Notifications => {
-                has_signs && !self.basket.signs(self.keeps_quiet()).is_empty()
+                has(Part::Time) && !self.basket.signs(self.keeps_quiet()).is_empty()
             }
         }
     }
 
-    fn alerts(&self) -> impl Iterator<Item = Docked<Message>> {
-        let signs = [
-            self.what_is_filmed(),
-            self.at_work.sign(),
-            self.what_is_plugged_in(),
-        ];
-
-        self.filming
+    fn tray(&self, menu: Menus<Message>) -> Vec<Docked<Message>> {
+        let arrow = self.arrow();
+        let signs = [self.what_is_filmed(), self.what_is_plugged_in(&menu)];
+        let alerts = self
+            .filming
             .signs(Instant::now())
             .into_iter()
             .chain(signs.into_iter().flatten())
             .chain(what_sticks(self.stuck, is_upright(&self.settings)))
-            .map(|small| Docked::Small(Box::new(small)))
+            .map(|small| Docked::Small(Box::new(small)));
+        let icons = self.shelf.signs(&arrow, menu.clone(), |drawing| {
+            self.faces.as_ref()?.drawn(drawing)
+        });
+
+        alerts.chain(icons).collect()
     }
 
-    fn keyboard(&self) -> Option<Docked<Message>> {
-        (layouts_of(&self.settings).len() > 1).then(|| keyboard(&self.settings, self.layout))
+    fn keyboard(&self, menu: &Menus<Message>) -> Option<Docked<Message>> {
+        (layouts_of(&self.settings).len() > 1).then(|| keyboard(&self.settings, self.layout, menu))
     }
 
-    fn music(&self) -> Option<Docked<Message>> {
+    fn clipboard(&self, menu: Menus<Message>) -> Option<Docked<Message>> {
+        let arrow = self.arrow();
+        let has_a_tray = self.settings.panel.items().contains(&Part::Signs);
+
+        if !has_a_tray && self.is_dragging(OwnSign::Clipboard) {
+            return Some(arrow.sign(menu));
+        }
+
+        let is_shown = arrow.shows(OwnSign::Clipboard.id(), !has_a_tray);
+
+        is_shown.then(|| {
+            let sign = Sign {
+                tone: Tone::Plain,
+                means: Some(Message::ShowWhatWasCopied),
+                menu: Some(menu),
+                ..Sign::of(Icon::Paste)
+            };
+
+            Docked::Small(Box::new(Small {
+                key: "clipboard".to_owned(),
+                sign,
+                told: words::what_you_copied().to_owned(),
+                leaf: None,
+                order: arrow.carries(OwnSign::Clipboard).map(Ordered::Apart),
+            }))
+        })
+    }
+
+    fn music(&self, menu: Menus<Message>) -> Option<Docked<Message>> {
         let arrow = self.arrow();
         let playing = self
             .quick
             .in_the_bar(&self.playing)
-            .filter(|_| !is_upright(&self.settings))
             .filter(|_| arrow.shows(OwnSign::Music.id(), false))?;
+        let music = music(playing, &self.settings.panel.player, self.faces.as_ref());
 
-        Some(Docked::Music(Box::new(Music {
+        Some(Docked::Music(Box::new(vde_toolkit::Music {
             carried: arrow.carries(OwnSign::Music),
-            ..music(playing, self.faces.as_ref())
+            menu: Some(menu),
+            ..music
         })))
     }
 
-    pub fn halves(&self, clock: Option<Told<Message>>) -> Vec<Half<Message>> {
+    pub fn status_signs(&self, menu: Menus<Message>) -> Half<Message> {
         let arrow = self.arrow();
-        let status = Half {
+
+        Half {
+            key: "status".to_owned(),
             leaf: crate::quick::NAME,
             parts: self.status.signs(
                 self.teeth.sign(),
                 self.what_keeps_the_screens_lit(),
+                self.settings.panel.tray.tells_the_battery,
                 |sign, asks| arrow.shows(sign.id(), asks),
                 |sign, told| arrow.told(sign, told),
             ),
-        };
+            menu: Some(menu),
+        }
+    }
 
+    pub fn clock_and_what_waits(&self, menu: Menus<Message>) -> Half<Message> {
+        let arrow = self.arrow();
         let waiting = self.basket.signs(self.keeps_quiet());
         let has_missed = waiting
             .iter()
             .any(|told| matches!(told, Told::Count { .. }));
 
-        let waiting = waiting.into_iter().filter(|_| {
-            arrow.shows(
-                OwnSign::Notifications.id(),
-                has_missed && !self.keeps_quiet(),
-            )
-        });
-        let waiting = waiting.map(|told| match told {
-            Told::Sign(..) => arrow.told(OwnSign::Notifications, told),
-            _ => told,
-        });
-        let told: Vec<Told<Message>> = waiting.chain(clock).collect();
-        let clock = (!told.is_empty()).then_some(Half {
+        let is_shown = arrow.shows(
+            OwnSign::Notifications.id(),
+            has_missed && !self.keeps_quiet(),
+        );
+        let waiting = waiting
+            .into_iter()
+            .filter(|_| is_shown)
+            .enumerate()
+            .map(|(place, told)| match place {
+                0 => arrow.told(OwnSign::Notifications, told),
+                _ => told,
+            });
+
+        Half {
+            key: "clock".to_owned(),
             leaf: missed::NAME,
-            parts: told,
-        });
-
-        [Some(status), clock].into_iter().flatten().collect()
-    }
-
-    pub fn clock(&self, of: &[Part]) -> Option<Told<Message>> {
-        const ROOM_FOR_TWO_LINES: u32 = 46;
-
-        let is_upright = is_upright(&self.settings);
-
-        if is_upright && of.contains(&Part::Time) {
-            return Some(self.upright_clock());
+            parts: std::iter::once(Told::Lines(Box::new(clock(
+                &self.settings.panel,
+                &self.dates,
+                &self.now,
+            ))))
+            .chain(waiting)
+            .collect(),
+            menu: Some(menu),
         }
-
-        if is_upright && of.contains(&Part::Day) {
-            let lines = self.dates.day_in_two_lines(self.now.date());
-
-            return Some(Told::Lines(
-                lines.map(|line| (line, Tone::Plain)).into(),
-                self.dates.date(self.now.date()),
-            ));
-        }
-
-        let day = self.dates.day_in_short(self.now.date());
-        let time = self.dates.time(self.now.time());
-
-        let has_the_time = of.contains(&Part::Time);
-        let has_the_day = of.contains(&Part::Day)
-            && !is_upright
-            && (!has_the_time || self.settings.panel.thick() >= ROOM_FOR_TWO_LINES);
-
-        let lines: Vec<(String, Tone)> = match (has_the_time, has_the_day) {
-            (true, true) => vec![(time, Tone::Plain), (day, Tone::Faint)],
-            (true, false) => vec![(time, Tone::Plain)],
-            (false, true) => vec![(day, Tone::Plain)],
-            (false, false) => return None,
-        };
-
-        Some(Told::Lines(lines, self.dates.date(self.now.date())))
     }
 
-    fn upright_clock(&self) -> Told<Message> {
-        let (hours, minutes, half) = self.dates.time_in_parts(self.now.time());
-
-        let figures = [hours, minutes].map(|figures| (figures, Tone::Plain));
-        let half = half.map(|half| (half.to_owned(), Tone::Faint));
-
-        Told::Lines(
-            figures.into_iter().chain(half).collect(),
-            self.dates.date(self.now.date()),
-        )
-    }
-
-    pub fn pager(&self) -> Option<Docked<Message>> {
+    pub fn pager(&self, menu: Menus<Message>) -> Option<Docked<Message>> {
         let Desks {
             count,
             shown,
@@ -303,12 +299,47 @@ impl Panel {
 
         let desks = (1..=count).map(|number| DeskTile {
             name: number.to_string(),
+            windows: self.on_the_map_of(number),
             is_shown: number == shown,
             asks_to_be_seen: asking & 1_u32.unbounded_shl(number - 1) != 0,
             means: Message::Show(number),
         });
 
-        (count > 1).then(|| Docked::Desks(desks.collect()))
+        (count > 1).then(|| {
+            Docked::Desks(Box::new(Desktops {
+                all: desks.collect(),
+                are_maps: self.settings.panel.desks_look == DesksLook::Maps,
+                menu: Some(menu),
+            }))
+        })
+    }
+
+    fn on_the_map_of(&self, desk: u32) -> Vec<OnAMap> {
+        const WHOLE: f32 = 1000.0;
+
+        let screen = &self.desks.screen;
+        let is_there = |window: &&OpenWindow| {
+            !window.is_minimized
+                && window.desk.is_none_or(|on| on == desk)
+                && (screen.is_empty() || window.screen == *screen)
+        };
+        let mut all: Vec<&OpenWindow> = self.open.iter().filter(is_there).collect();
+
+        all.sort_by_key(|window| window.is_active);
+        all.into_iter()
+            .filter_map(|window| {
+                let lies = window.lies?;
+                let share = |length: i32| length as f32 / WHOLE;
+
+                Some(OnAMap {
+                    left: share(lies.origin.x),
+                    top: share(lies.origin.y),
+                    wide: share(lies.size.width),
+                    tall: share(lies.size.height),
+                    is_active: window.is_active,
+                })
+            })
+            .collect()
     }
 
     pub fn tiles(&self) -> Vec<Docked<Message>> {
@@ -326,10 +357,13 @@ impl Panel {
     }
 
     fn tile_of(&self, stack: &Stack<OpenWindow>, nth: usize) -> Tile<Message> {
+        let taskbar = &self.settings.panel;
         let known = self.known(stack);
         let entry = &known.entry;
         let windows = &stack.windows;
         let program = stack.program.clone();
+
+        let own = taskbar.own_apps.get(&program);
 
         let means = match (windows.as_slice(), entry) {
             ([], Some(program)) => Some(Message::Begin(Box::new(program.clone()))),
@@ -346,7 +380,7 @@ impl Panel {
                 .as_ref()
                 .is_some_and(|entry| self.beginning.contains(&entry.id));
 
-        let is_free = !self.settings.panel.is_locked && !program.is_empty();
+        let is_free = !taskbar.is_locked && !program.is_empty();
         let shuffled = is_free.then(|| {
             let program = program.clone();
             let said: Turned<Message, Shuffle> =
@@ -360,30 +394,112 @@ impl Panel {
             .map(|window| window.identifier.clone())
             .collect();
 
+        let is_chosen = windows.iter().any(|window| window.is_active);
+        let in_front = windows
+            .iter()
+            .find(|window| window.is_active)
+            .or(windows.first());
+        let named = own.and_then(|own| own.name.clone());
+        let name = name_of(stack, &known);
+
+        let title = named
+            .clone()
+            .or_else(|| in_front.map(|window| title_of(window).to_owned()))
+            .unwrap_or_else(|| name.clone());
+        let has_a_badge = own
+            .and_then(|own| own.has_a_badge)
+            .unwrap_or(taskbar.apps.has_badges);
+
         Tile {
             key: format!("{program}\n{nth}"),
-            name: name_of(stack, &known),
-            shows_its_name: !windows.is_empty() && self.shows_names(),
+            name: named.filter(|_| windows.len() != 1).unwrap_or(name),
+            title,
+            shows_its_name: !windows.is_empty()
+                && !is_upright(&self.settings)
+                && shows_the_title_of(taskbar, &program, is_chosen),
             icon: if self.is_awaited(stack) {
                 Icon::Blank
             } else {
                 Icon::Window
             },
-            picture: self.picture_of(stack, &known),
+            picture: own
+                .and_then(|own| self.drawn_as(own.icon.as_deref()?))
+                .or_else(|| self.picture_of(stack, &known)),
             peek: self.peek_at(&identifiers),
             windows: identifiers,
-            is_chosen: windows.iter().any(|window| window.is_active),
-            is_put_away: windows.iter().all(|window| window.is_minimized),
+            is_chosen,
+            is_put_away: !windows.is_empty() && windows.iter().all(|window| window.is_minimized),
             is_beginning,
             asks_to_be_seen: tally.is_urgent || windows.iter().any(|window| window.asks_to_be_seen),
             is_hung: windows.iter().any(|window| window.is_hung),
-            count: tally.count,
-            percent: tally.percent,
+            count: tally.count.filter(|_| has_a_badge),
+            percent: tally.percent.filter(|_| taskbar.apps.shows_progress),
             means,
-            another: entry.clone().map(|entry| Message::Begin(Box::new(entry))),
+            another: self.middle_click_of(stack, entry.as_ref()),
             menu: Some(menu_of(stack.clone(), entry.clone(), self.desks.count)),
             shuffled,
         }
+    }
+
+    fn middle_click_of(
+        &self,
+        stack: &Stack<OpenWindow>,
+        entry: Option<&vde_programs::Entry>,
+    ) -> Option<Message> {
+        let taskbar = &self.settings.panel;
+        let does = taskbar
+            .own_apps
+            .get(&stack.program)
+            .and_then(|own| own.middle_click)
+            .unwrap_or(taskbar.apps.middle_click);
+        let windows = || (!stack.windows.is_empty()).then(|| stack.windows.clone());
+
+        match does {
+            MiddleClick::NewWindow => entry.map(|entry| Message::Begin(Box::new(entry.clone()))),
+            MiddleClick::Close => windows().map(Message::Close),
+            MiddleClick::Minimize => windows().map(Message::PutAway),
+            MiddleClick::Nothing => None,
+        }
+    }
+
+    pub fn drawn_as(&self, icon: &str) -> Option<vde_core::Picture> {
+        self.faces.as_ref()?.drawn(&drawing_named(icon))
+    }
+
+    fn own_item(&self, number: u8, menu: Menus<Message>) -> Option<Docked<Message>> {
+        let item = self.settings.panel.own_item(number)?;
+        let known = self.faces.as_ref().and_then(|faces| faces.of(&item.opens));
+        let own = Own {
+            name: name_of_an_own(item, known.and_then(Known::name)),
+            picture: self
+                .drawn_as(icon_of_an_own(item))
+                .or_else(|| known.and_then(|known| known.picture.clone())),
+            means: if item.is_a_folder {
+                Message::OpenTheFile(item.opens.clone().into())
+            } else {
+                Message::Run(item.opens.clone())
+            },
+            menu: Some(menu),
+        };
+
+        Some(own_tile(item, is_upright(&self.settings), own))
+    }
+
+    pub fn own_drawings(&self) -> Vec<Drawing> {
+        let taskbar = &self.settings.panel;
+        let of_apps = taskbar
+            .own_apps
+            .values()
+            .filter_map(|own| own.icon.as_deref());
+
+        taskbar
+            .own
+            .iter()
+            .map(icon_of_an_own)
+            .chain(of_apps)
+            .filter(|icon| !icon.is_empty())
+            .map(drawing_named)
+            .collect()
     }
 
     fn what_is_filmed(&self) -> Option<Small<Message>> {
@@ -414,7 +530,7 @@ impl Panel {
         })
     }
 
-    fn what_is_plugged_in(&self) -> Option<Small<Message>> {
+    fn what_is_plugged_in(&self, menu: &Menus<Message>) -> Option<Small<Message>> {
         let is_awaited =
             self.plugged.is_letting_go() || self.open_leaf == Some(crate::plugged::NAME);
 
@@ -426,13 +542,17 @@ impl Panel {
 
         Some(Small {
             order: arrow.carries(OwnSign::Drives).map(Ordered::Apart),
+            sign: Sign {
+                menu: Some(Rc::clone(menu)),
+                ..sign.sign
+            },
             ..sign
         })
     }
 
-    fn what_keeps_the_screens_lit(&self) -> Option<(Sign<Message>, String)> {
+    pub fn what_keeps_the_screens_lit(&self) -> Option<(Sign<Message>, String)> {
         let program = self.kept_lit_by.as_deref()?;
-        let has_its_button = self.settings.panel.parts.contains(&Part::StaysLit);
+        let has_its_button = self.settings.panel.items().contains(&Part::StaysLit);
 
         if program == BY_THE_PERSON && has_its_button {
             return None;
@@ -454,20 +574,17 @@ impl Panel {
             },
         ))
     }
-
-    fn shows_names(&self) -> bool {
-        self.settings.panel.buttons == Buttons::Names && !is_upright(&self.settings)
-    }
 }
 
-pub fn stays_lit() -> Docked<Message> {
+fn stays_lit(menu: Menus<Message>) -> Docked<Message> {
     let is_on = staying_lit::is_on();
 
     Docked::Small(Box::new(Small {
         key: "stays lit".to_owned(),
         sign: Sign {
-            tone: if is_on { Tone::Accent } else { Tone::Faint },
+            tone: if is_on { Tone::Accent } else { Tone::Plain },
             means: Some(Message::StayLit(!is_on)),
+            menu: Some(menu),
             ..Sign::of(Icon::Sun)
         },
         told: if is_on {
@@ -480,52 +597,7 @@ pub fn stays_lit() -> Docked<Message> {
     }))
 }
 
-pub fn search() -> Docked<Message> {
-    pressed("search", Icon::Search, common::search(), Message::Search)
-}
-
-pub fn show_the_desktop() -> Docked<Message> {
-    pressed(
-        "show the desktop",
-        Icon::Screen,
-        words::show_the_desktop(),
-        Message::ShowTheDesktop,
-    )
-}
-
-pub fn all_windows() -> Docked<Message> {
-    pressed(
-        "all windows",
-        Icon::Windows,
-        words::show_all_windows(),
-        Message::ShowAllWindows,
-    )
-}
-
-fn clipboard_behind(arrow: &Arrow<'_>) -> Option<Docked<Message>> {
-    let sign = arrow
-        .shows(OwnSign::Clipboard.id(), false)
-        .then(clipboard)?;
-
-    Some(match sign {
-        Docked::Small(small) => Docked::Small(Box::new(Small {
-            order: arrow.carries(OwnSign::Clipboard).map(Ordered::Apart),
-            ..*small
-        })),
-        sign => sign,
-    })
-}
-
-pub fn clipboard() -> Docked<Message> {
-    pressed(
-        "clipboard",
-        Icon::Paste,
-        words::what_you_copied(),
-        Message::ShowWhatWasCopied,
-    )
-}
-
-pub fn keyboard(settings: &Settings, used: u32) -> Docked<Message> {
+fn keyboard(settings: &Settings, used: u32, of_the_item: &Menus<Message>) -> Docked<Message> {
     let layouts = layouts_of(settings);
     let at = (used as usize).min(layouts.len().saturating_sub(1));
 
@@ -534,6 +606,7 @@ pub fn keyboard(settings: &Settings, used: u32) -> Docked<Message> {
         .map_or_else(|| "US".to_owned(), |(layout, _)| layout.to_uppercase());
 
     let next = (layouts.len() > 1).then(|| Message::UseLayout(((at + 1) % layouts.len()) as u32));
+    let of_the_item = Rc::clone(of_the_item);
     let menu: Menus<Message> = Rc::new(move || {
         let known = Layout::all();
         let offered = layouts
@@ -558,7 +631,10 @@ pub fn keyboard(settings: &Settings, used: u32) -> Docked<Message> {
             Message::OpenTheSettings(Page::Keyboard.id()),
         );
 
-        vec![offered.collect(), vec![more]]
+        [offered.collect(), vec![more]]
+            .into_iter()
+            .chain(of_the_item())
+            .collect()
     });
 
     Docked::Small(Box::new(Small {
@@ -570,7 +646,7 @@ pub fn keyboard(settings: &Settings, used: u32) -> Docked<Message> {
             menu: Some(menu),
             ..Sign::of(Icon::Blank)
         },
-        told: words::part_keyboard().to_owned(),
+        told: name_of_an_item(Part::Keyboard).to_owned(),
         leaf: None,
         order: None,
     }))
@@ -586,18 +662,11 @@ fn layouts_of(settings: &Settings) -> Vec<(String, String)> {
     }
 }
 
-fn pressed(key: &str, icon: Icon, told: &str, means: Message) -> Docked<Message> {
-    Docked::Small(Box::new(Small {
-        key: key.to_owned(),
-        sign: Sign {
-            tone: Tone::Faint,
-            means: Some(means),
-            ..Sign::of(icon)
-        },
-        told: told.to_owned(),
-        leaf: None,
-        order: None,
-    }))
+fn drawing_named(icon: &str) -> Drawing {
+    Drawing {
+        name: icon.to_owned(),
+        folder: None,
+    }
 }
 
 fn who_is_there(films: u32, remotes: u32, is_sent_elsewhere: bool) -> Option<(Icon, &'static str)> {
@@ -674,21 +743,6 @@ fn names_of(modifiers: Modifiers) -> Vec<&'static str> {
         .filter(|(modifier, _)| modifiers.has(*modifier))
         .map(|(_, name)| name)
         .collect()
-}
-
-const fn is_a_small_one(part: Part) -> bool {
-    matches!(part, Part::Keyboard | Part::Clipboard)
-}
-
-fn stands_among_the_signs(following: &[Part]) -> bool {
-    following.iter().find(|part| !is_a_small_one(**part)) == Some(&Part::Signs)
-}
-
-fn how_many_clocks(parts: &[Part]) -> usize {
-    parts
-        .iter()
-        .take_while(|part| matches!(part, Part::Day | Part::Time))
-        .count()
 }
 
 #[cfg(test)]

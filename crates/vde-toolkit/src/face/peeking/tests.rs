@@ -89,6 +89,7 @@ impl Bar {
         Tile {
             key: program.to_owned(),
             name: program.to_owned(),
+            title: program.to_owned(),
             shows_its_name: self.shows_names,
             icon: Icon::Window,
             picture: None,
@@ -134,6 +135,7 @@ impl App for Bar {
             icon: Icon::Start,
             told: "Start".to_owned(),
             leaf: "start",
+            menu: None,
         });
 
         Element::from(Dock {
@@ -178,6 +180,7 @@ impl App for Bar {
                         })),
                     })
                     .collect(),
+                another: Some(("New window".to_owned(), Said::Another("new"))),
             }
             .into_leaf()
         })
@@ -409,34 +412,49 @@ fn resting_on_a_button_of_one_window_shows_one_picture_of_it_after_a_moment() {
 }
 
 #[test]
-fn several_windows_are_shown_beside_one_another_and_below_one_another_on_an_upright_bar() {
-    let mut flat = Stage::new();
-    let mut upright = Stage::along(Edge::Left);
+fn several_windows_are_a_list_beside_one_large_picture_of_the_one_that_is_pointed_at() {
+    for edge in [Edge::Bottom, Edge::Left] {
+        let mut stage = Stage::along(edge);
 
-    flat.rests_on("Files");
-    upright.rests_on("Files");
+        stage.rests_on("Files");
 
-    assert_eq!(flat.shown(), ["home", "pictures", "music"]);
-    assert_eq!(upright.shown(), ["home", "pictures", "music"]);
+        let large = |stage: &Stage| -> Vec<String> {
+            let places = stage.places();
 
-    let origins = |stage: &Stage| -> Vec<(i32, i32)> {
-        stage
-            .places()
-            .iter()
-            .map(|(_, at)| (at.x as i32, at.y as i32))
-            .collect()
-    };
-    let (flat, upright) = (origins(&flat), origins(&upright));
+            places.into_iter().map(|(window, _)| window).collect()
+        };
 
-    assert!(
-        flat.windows(2)
-            .all(|two| two[1].0 > two[0].0 && two[1].1 == two[0].1)
-    );
-    assert!(
-        upright
-            .windows(2)
-            .all(|two| two[1].1 > two[0].1 && two[1].0 == two[0].0)
-    );
+        assert_eq!(stage.shown(), ["home", "pictures", "music"]);
+        assert_eq!(large(&stage), ["pictures"]);
+
+        let card = stage.face.to_raise().unwrap().card;
+
+        stage.point_at_what_is("home");
+
+        assert_eq!(large(&stage), ["home"]);
+        assert_eq!(stage.face.to_raise().unwrap().card.width, card.width);
+
+        let (_, at) = stage.places()[0].clone();
+
+        stage.point_at(middle(at));
+
+        assert_eq!(large(&stage), ["home"]);
+
+        stage.press(PointerButton::Left);
+        stage.release(PointerButton::Left);
+
+        assert_eq!(stage.said(), [Said::Brought("home".to_owned())]);
+    }
+}
+
+#[test]
+fn another_window_is_opened_at_the_foot_of_the_list() {
+    let mut stage = Stage::new();
+
+    stage.rests_on("Files");
+    stage.click("New window");
+
+    assert_eq!(stage.said(), [Said::Another("new")]);
 }
 
 #[test]
@@ -738,14 +756,14 @@ fn a_leaf_with_the_keys_goes_to_the_button_the_pointer_comes_to_and_keeps_them()
 }
 
 #[test]
-fn more_windows_than_pictures_fit_are_shown_as_rows_that_scroll() {
+fn a_long_list_of_windows_scrolls_and_shows_large_what_the_keys_reach() {
     let mut stage = Stage::new();
 
     stage.face.app.programs[1].1 = (0..40).map(|number| format!("window {number}")).collect();
     stage.rests_on("Files");
 
     assert_eq!(stage.shown().len(), 40);
-    assert!(stage.places().is_empty());
+    assert_eq!(stage.places().len(), 1);
 
     stage.click("Files");
 
@@ -754,6 +772,7 @@ fn more_windows_than_pictures_fit_are_shown_as_rows_that_scroll() {
     }
 
     assert!(stage.face.scrolled > 0.0);
+    assert_eq!(stage.places()[0].0, "window 39");
 
     stage.key(Key::Enter);
 
@@ -917,9 +936,7 @@ fn the_bar_is_told_once_and_where_it_lies_while_windows_are_shown_on_a_denser_sc
 }
 
 #[test]
-fn a_long_list_of_windows_keeps_clear_of_the_round_corners_of_its_card() {
-    const BESIDE_THE_CORNERS: f32 = 5.0;
-
+fn a_long_list_of_windows_ends_above_the_row_that_opens_another() {
     let mut bar = Bar::along(Edge::Bottom);
 
     bar.programs[1].1 = (0..40).map(|window| window.to_string()).collect();
@@ -930,7 +947,8 @@ fn a_long_list_of_windows_keeps_clear_of_the_round_corners_of_its_card() {
     stage.after(1000);
 
     let card = stage.face.to_raise().unwrap().card;
-    let clips: Vec<Rect> = stage
+    let another = stage.lies_at("New window");
+    let list = stage
         .face
         .risen
         .iter()
@@ -938,13 +956,9 @@ fn a_long_list_of_windows_keeps_clear_of_the_round_corners_of_its_card() {
             Shape::ClipTo(clip) => *clip,
             _ => None,
         })
-        .collect();
+        .find(|clip| clip.width < card.width / 2.0 + 60.0 && clip.height < card.height)
+        .unwrap();
 
-    let whole = clips[0];
-
-    assert_eq!((whole.width, whole.height), (card.width, card.height));
-    assert!(clips.iter().any(|clip| {
-        clip.y == whole.y + BESIDE_THE_CORNERS
-            && clip.bottom() == whole.bottom() - BESIDE_THE_CORNERS
-    }));
+    assert!(list.bottom() <= another.y);
+    assert!(another.bottom() <= card.bottom());
 }

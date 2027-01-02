@@ -42,6 +42,8 @@ pub struct Emblem {
     pub key: String,
     pub id: String,
     pub name: String,
+    pub called: String,
+    pub says: String,
     pub is_hidden: bool,
     pub asks_to_be_seen: bool,
     pub icon: Option<String>,
@@ -404,15 +406,16 @@ impl Kept {
 impl Emblem {
     fn of(said: &Said) -> Self {
         let text = |key: &str| taken::<String>(said, key).filter(|text| !text.is_empty());
-        let told = said
+        let (told, below) = said
             .get("ToolTip")
             .and_then(|told| {
                 Variant::from(told.clone())
                     .downcast::<(String, Vec<Pixmap>, String, String)>()
                     .ok()
             })
-            .map(|(.., title, _)| title.trim().to_owned())
-            .filter(|title| !title.is_empty());
+            .map(|(.., title, below)| (title.trim().to_owned(), below.trim().to_owned()))
+            .unwrap_or_default();
+        let told = Some(told).filter(|title| !title.is_empty());
         let status = text("Status").unwrap_or_default();
         let asks_to_be_seen = status == "NeedsAttention";
         let own = asks_to_be_seen.then_some("Attention");
@@ -420,13 +423,19 @@ impl Emblem {
         let image =
             |kind: &str| image_of(taken::<Vec<Pixmap>>(said, &format!("{kind}IconPixmap"))?);
 
+        let id = text("Id").unwrap_or_default();
+        let called = text("Title").unwrap_or_else(|| id.clone());
+        let says = told
+            .clone()
+            .filter(|told| *told != called)
+            .unwrap_or_else(|| without_marks(below.lines().next().unwrap_or_default()));
+
         Self {
             key: String::new(),
-            id: text("Id").unwrap_or_default(),
-            name: told
-                .or_else(|| text("Title"))
-                .or_else(|| text("Id"))
-                .unwrap_or_default(),
+            name: told.unwrap_or_else(|| called.clone()),
+            id,
+            called,
+            says,
             is_hidden: status == "Passive",
             asks_to_be_seen,
             icon: own.and_then(icon).or_else(|| icon("")),
@@ -776,6 +785,26 @@ fn is_nowhere(path: &str) -> bool {
     matches!(path, "/" | "/NO_DBUSMENU")
 }
 
+fn without_marks(text: &str) -> String {
+    let mut is_within_a_mark = false;
+
+    text.chars()
+        .filter(|letter| match letter {
+            '<' => {
+                is_within_a_mark = true;
+                false
+            }
+
+            '>' if is_within_a_mark => {
+                is_within_a_mark = false;
+                false
+            }
+
+            _ => !is_within_a_mark,
+        })
+        .collect()
+}
+
 fn without_the_letter_to_press(label: &str) -> String {
     let mut letters = label.chars();
     let mut text = String::new();
@@ -1030,6 +1059,31 @@ mod tests {
         assert!(of("NeedsAttention").asks_to_be_seen);
         assert!(of("Passive").is_hidden);
         assert_eq!(Emblem::of(&HashMap::new()), Emblem::default());
+    }
+
+    #[test]
+    fn an_emblem_says_how_its_program_is_beside_what_it_is_called() {
+        let of = |title: &'static str, below: &'static str| {
+            Emblem::of(&said(vec![
+                ("Id", "sync".into()),
+                ("Title", "Driftsync".into()),
+                (
+                    "ToolTip",
+                    ("", Vec::<(i32, i32, Vec<u8>)>::new(), title, below).into(),
+                ),
+            ]))
+        };
+        let told = |emblem: Emblem| (emblem.called, emblem.says);
+
+        assert_eq!(
+            told(of("Up to date", "")),
+            ("Driftsync".to_owned(), "Up to date".to_owned())
+        );
+        assert_eq!(
+            told(of("Driftsync", "<b>3</b> files left\nmore")),
+            ("Driftsync".to_owned(), "3 files left".to_owned())
+        );
+        assert_eq!(told(of("", "")).1, "");
     }
 
     #[test]

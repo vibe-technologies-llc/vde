@@ -26,6 +26,7 @@ use std::{
     rc::Rc,
     sync::Arc,
     thread,
+    time::Instant,
 };
 
 use vde_config::{
@@ -38,6 +39,7 @@ use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
 use vde_status::{Battery, Fprint, Leaving, Light, Peer, PowerProfiles, Profiles, has_a_lid};
+use vde_taskbar::Chosen;
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
@@ -127,6 +129,7 @@ pub struct SettingsApp {
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
+    taskbar: panel::Arranging,
     plugged_in: Vec<PluggedIn>,
     connections: Connections,
     networks: Networks,
@@ -166,6 +169,7 @@ pub struct SettingsApp {
 pub enum Message {
     Turn(Page),
     Step(Stepping),
+    Taskbar(panel::Asked),
     Part(Part),
     Widen(Option<f32>),
     Seek(String),
@@ -260,11 +264,19 @@ impl Choices {
 
 impl SettingsApp {
     fn change(&mut self, change: &Change, desk: &mut Desk<Message>) {
+        let of_the_taskbar = (self.page == Page::Panel).then(|| panel::Before::of(&self.settings));
         let before = self.settings.screens.clone();
         let folders = self.settings.folders();
 
         change.make(&mut self.settings);
         self.gamepad.sync_settings(&self.settings);
+
+        if let Some(before) =
+            of_the_taskbar.filter(|before| *before != panel::Before::of(&self.settings))
+        {
+            self.taskbar.remembers(before, Instant::now());
+        }
+
         self.screens.mind(&self.settings);
         self.look_at_the_folders(folders.as_deref(), desk);
 
@@ -332,6 +344,10 @@ impl SettingsApp {
 
         if screens_are_others {
             self.screens.forget_the_profiles();
+        }
+
+        if self.settings.panel != settings.panel {
+            self.taskbar.forgets_what_was_before();
         }
 
         self.settings = settings.clone();
@@ -522,6 +538,7 @@ impl SettingsApp {
             Page::Security => self.look_at_what_is_guarded(desk),
             Page::SystemSecurity => self.system_security.look(&desk.post()),
             Page::Appearance => self.look_at_what_is_shown(desk),
+            Page::Panel => self.look_at_the_wallpaper(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
             _ => {}
@@ -643,12 +660,26 @@ impl SettingsApp {
         {
             self.want_the_rules_of(window, desk);
         }
+
+        if let Some(chosen) = window
+            .filter(|_| self.page == Page::Panel)
+            .and_then(Chosen::called)
+        {
+            self.asked_of_the_taskbar(panel::Asked::Choose(chosen), desk);
+        }
     }
 
     fn turn_to_the_part_of(&mut self, marked: &str) {
         let Some((of, name)) = marked.split_once('\t') else {
             return;
         };
+
+        if self.page == Page::Panel
+            && let Some((tab, chosen)) = panel::place_with(self, of, name)
+        {
+            self.taskbar.tab = tab;
+            self.taskbar.chosen = chosen.or_else(|| self.taskbar.chosen.take());
+        }
 
         if self.page == Page::Appearance
             && let Some(part) =
@@ -702,12 +733,16 @@ impl SettingsApp {
         listed
     }
 
-    fn look_at_what_is_shown(&mut self, desk: &Desk<Message>) {
+    fn look_at_the_wallpaper(&mut self, desk: &Desk<Message>) {
         self.walls.look(
             &self.settings,
             self.wallpaper_screen.as_deref(),
             &desk.post(),
         );
+    }
+
+    fn look_at_what_is_shown(&mut self, desk: &Desk<Message>) {
+        self.look_at_the_wallpaper(desk);
         self.packs.look(self, desk);
     }
 
@@ -759,6 +794,12 @@ impl SettingsApp {
     fn body(&self) -> Element<Message> {
         if self.page == Page::WindowRules {
             return window_rules::page(self);
+        }
+
+        if self.page == Page::Panel {
+            let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
+
+            return panel::page(self, marked);
         }
 
         let is_in_parts = self.page == Page::Appearance;
@@ -1037,6 +1078,10 @@ impl App for SettingsApp {
             }
         }
 
+        if self.page == Page::Panel && self.key_of_the_taskbar(event, desk) == Heeded::Anew {
+            return Heeded::Anew;
+        }
+
         if event.key == Key::Escape
             && let Some(back) = self.goes_back()
         {
@@ -1301,6 +1346,7 @@ impl App for SettingsApp {
                 }
             }
 
+            Message::Taskbar(asked) => self.asked_of_the_taskbar(asked, desk),
             Message::Step(stepping) => self.step(stepping, desk),
             Message::WindowRules(asked) => self.window_rules_asked(asked, desk),
             Message::Part(part) => self.turn_the_part(part),

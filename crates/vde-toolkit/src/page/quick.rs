@@ -17,7 +17,7 @@ use crate::{
         Beside, Blank, Chip, Heed, Lead, Mark, Password, Quick, Row, RowEnd, Seek, Slider, Square,
         Switch, Title, Unlock,
     },
-    words,
+    soft_graph, words,
 };
 
 const BETWEEN_PAIRS: f32 = 8.0;
@@ -39,6 +39,7 @@ const HEED: f32 = 34.0;
 const KEY: (f32, f32) = (30.0, 34.0);
 const PASSWORD: f32 = 34.0;
 const SQUARE: f32 = 28.0;
+const CURVE: (f32, f32) = (54.0, 28.0);
 const SWITCH: (f32, f32) = (32.0, 18.0);
 const BLANK_SIGN: f32 = 30.0;
 const RADIUS: f32 = 8.0;
@@ -657,6 +658,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 
     fn draw_a_row(&mut self, row: &Row<M>, rect: Rect, who: u64) {
+        const SIGN: f32 = 17.0;
+
         let wear = *self.on.wear;
         let paints = Paints::of(&wear);
         let radius = self.on.of(RADIUS);
@@ -697,8 +700,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let mut left = rect.x + aside;
 
         match &row.lead {
-            Some(Mark::Icon(icon)) => {
-                let side = self.on.of(17.0);
+            Some(Mark::Icon(icon) | Mark::IconIn(icon, _)) => {
+                let side = self.on.of(match row.lead {
+                    Some(Mark::IconIn(_, wide)) => wide,
+                    _ => SIGN,
+                });
                 let at = Rect {
                     x: left,
                     width: side,
@@ -710,7 +716,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     paints.soft
                 };
 
-                self.on.icon_within(at, 17.0, *icon, ink, behind);
+                self.on.icon_within(at, SIGN, *icon, ink, behind);
                 left = at.right() + between;
             }
 
@@ -889,6 +895,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     rect: at,
                     tint: Tint::solid(wear.accent),
                 });
+                at.x - between
+            }
+
+            RowEnd::Curve(curve) => {
+                let (graph, kept) = &**curve;
+                let at = at_the_edge(self.on.of(CURVE.0), self.on.of(CURVE.1));
+
+                soft_graph::draw(graph, at, kept, self.on);
                 at.x - between
             }
 

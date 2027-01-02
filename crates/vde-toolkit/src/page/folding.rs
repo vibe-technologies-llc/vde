@@ -423,6 +423,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 group,
                 is_upright: true,
                 is_brought: false,
+                stands_among: None,
+                leaves: None,
             });
         }
 

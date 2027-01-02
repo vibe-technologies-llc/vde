@@ -38,6 +38,7 @@ mod trail;
 mod trees;
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
@@ -225,6 +226,7 @@ pub struct Look<'a> {
     pub is_adrift: bool,
     pub shows_live_windows: bool,
     pub peeked: Option<u64>,
+    pub previewed: Option<u64>,
     pub marked: Option<Marked>,
     pub is_heard: bool,
     pub lower_edge: Option<f32>,
@@ -379,11 +381,13 @@ impl<M> Deed<M> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Among {
     pub group: u64,
     pub is_upright: bool,
     pub is_brought: bool,
+    pub stands_among: Option<u64>,
+    pub leaves: Option<Rect>,
 }
 
 #[derive(Clone)]
@@ -477,6 +481,7 @@ enum LiesOn {
 
 struct Pen<'a, 'b, M> {
     on: &'a mut Sketch<'b>,
+    small: &'b OnceCell<Measure>,
     look: &'a Look<'a>,
     view: Rect,
     behind: Rgb,
@@ -745,8 +750,15 @@ impl<M: Clone + 'static> Page<M> {
             on.wear.ground
         };
 
+        let small = OnceCell::new();
+        let mut sketch = Sketch {
+            shapes: std::mem::take(&mut on.shapes),
+            ..*on
+        };
+
         let mut pen = Pen {
-            on,
+            on: &mut sketch,
+            small: &small,
             look,
             view,
             behind,
@@ -824,6 +836,9 @@ impl<M: Clone + 'static> Page<M> {
         let (chosen_spots, grids, planes) = (pen.chosen_spots, pen.grids, pen.planes);
         let (main, prompt) = (pen.main, pen.prompt);
 
+        on.shapes = sketch.shapes;
+        on.island = sketch.island;
+        on.typed_at = sketch.typed_at;
         on.clip_to(outer);
 
         let wide = on.of(LANE);
@@ -1123,7 +1138,9 @@ impl<M: Clone + 'static> Page<M> {
             .iter()
             .filter(|target| {
                 target.who != who
-                    && target.among.map(|among| among.group) == group
+                    && target.among.map_or(group.is_none(), |among| {
+                        Some(among.group) == group || group.is_some() && among.stands_among == group
+                    })
                     && !target.among.is_some_and(|among| among.is_brought)
                     && (target.shuffled.is_some() || group.is_some())
             })
@@ -1161,6 +1178,14 @@ impl<M: Clone + 'static> Page<M> {
                 }
             })
             .count()
+    }
+
+    pub fn bar_of(&self, group: u64) -> Option<Rect> {
+        self.targets
+            .iter()
+            .filter_map(|target| target.among)
+            .find(|among| among.group == group && !among.is_brought)
+            .and_then(|among| among.leaves)
     }
 
     fn reached_by_keys(&self) -> impl Iterator<Item = &Target<M>> {
@@ -1677,6 +1702,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Element::Plane(plane) => self.draw_a_plane(plane, rect),
             Element::Quick(quick) => self.draw_quick(quick, rect, who),
             Element::Dock(dock) => self.draw_a_dock(dock, rect),
+            Element::Model(model) => self.draw_a_model(model, rect),
             Element::Previews(previews) => self.draw_the_previews(previews, rect),
             Element::Greeting(greeting) => self.draw_a_greeting(greeting, rect, who),
 
@@ -1915,9 +1941,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             group: named(THE_PARTS),
             is_upright: false,
             is_brought: true,
+            stands_among: None,
+            leaves: Some(rect),
         });
-        self.cards
-            .push((target.who, target.rect, Some(brought.looked_at.clone())));
     }
 
     fn draw_what_takes(&mut self, takes: &Takes<M>, who: u64) {
@@ -4820,6 +4846,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Hollow(..)
         | Element::Pile(..)
         | Element::Dock(_)
+        | Element::Model(_)
         | Element::Edge
         | Element::HeadingOfASide(_)
         | Element::Parting
@@ -5129,6 +5156,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Progress(_) => measure.of(2.0 * PROGRESS),
         Element::Quick(quick) => quick::tall_of(quick, width, measure),
         Element::Dock(dock) => docked::tall_of(dock, measure),
+        Element::Model(model) => docked::tall_of_a_model(model, measure),
         Element::Previews(previews) => previews::tall_of(previews, measure),
         Element::Greeting(greeting) => greeting::tall_of(greeting, width, measure),
         Element::Area(area) => areas::tall_of_an_area(area, width, measure),
@@ -5874,6 +5902,7 @@ mod tests {
                 is_adrift: false,
                 shows_live_windows: false,
                 peeked: None,
+                previewed: None,
                 marked: None,
                 is_heard: false,
             },

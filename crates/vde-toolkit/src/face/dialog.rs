@@ -416,6 +416,7 @@ impl<A: App> Face<A> {
                 is_adrift: false,
                 shows_live_windows: false,
                 peeked: None,
+                previewed: None,
                 marked: self.marked(),
                 is_heard: self.is_heard,
                 fields: &self.fields,

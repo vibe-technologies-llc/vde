@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="8">
+  <interface name="vde_shell_v1" version="9">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -1357,7 +1357,7 @@
       <arg name="corner" type="int" summary="the radius of its corners"/>
     </event>
   </interface>
-  <interface name="vde_windows_v1" version="1">
+  <interface name="vde_windows_v1" version="9">
     <description summary="the windows that are open">
       Every window is announced, oldest first, and so is each that opens later. What is said of windows holds
       from the next done on.
@@ -1417,7 +1417,7 @@
       <arg name="layout" type="uint" summary="its place among those in the settings, 0 until told otherwise"/>
     </event>
   </interface>
-  <interface name="vde_window_v1" version="1">
+  <interface name="vde_window_v1" version="9">
     <description summary="a window of any program"/>
     <enum name="state">
       <entry name="behind" value="0" summary="it is open, and another one is typed into"/>
@@ -1523,6 +1523,13 @@
       <description summary="says how large the window is, with its title bar, once nobody is resizing it"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </event>
+    <event name="lies" since="9">
+      <description summary="says where on its output the window lies, once nobody is moving or resizing it"/>
+      <arg name="x" type="int" summary="from the left, in thousandths of the width of the output"/>
+      <arg name="y" type="int" summary="from the top, in thousandths of its height"/>
+      <arg name="width" type="int" summary="in thousandths of the width of the output"/>
+      <arg name="height" type="int" summary="in thousandths of its height"/>
     </event>
     <event name="maximized">
       <description summary="says whether the window is as large as it can be, which it is not until told otherwise"/>

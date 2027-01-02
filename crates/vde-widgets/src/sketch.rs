@@ -87,6 +87,32 @@ impl<'a> Sketch<'a> {
         });
     }
 
+    pub fn fade(&mut self, over: Rect, behind: Rgb, is_thick_first: bool) {
+        const STEPS: usize = 12;
+
+        let left = |step: usize| (over.x + over.width * step as f32 / STEPS as f32).round();
+
+        for step in 0..STEPS {
+            let share = (step as f32 + 1.0) / STEPS as f32;
+            let opacity = if is_thick_first {
+                1.0 - share + 1.0 / STEPS as f32
+            } else {
+                share
+            };
+
+            self.faded(
+                Rect {
+                    x: left(step),
+                    width: left(step + 1) - left(step),
+                    ..over
+                },
+                behind,
+                opacity,
+                0.0,
+            );
+        }
+    }
+
     pub fn border(&mut self, rect: Rect, colour: Rgb, radius: f32, width: f32) {
         self.shapes.push(Shape::Border {
             rect,

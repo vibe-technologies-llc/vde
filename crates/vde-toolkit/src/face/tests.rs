@@ -22,7 +22,7 @@ use super::{Face, Over};
 use crate::{
     app::{App, Asking, Command, Heeded, Input, Place, TabAsked},
     desk::{Desk, Wish},
-    dock::{Dock, Docked, Half, Knob, Tile, Told as Words},
+    dock::{Dock, Docked, Half, Knob, Lines, Tile, Told as Words},
     element::{
         Area, Aside, BarButton, Canvas, Choice, Column, Dialog, Element, Footed, Frame, Halves,
         Hand, Head, Item, Leads, Leaf, Line, Many, Offer, Offers, Said as Value, Setting, Shuffle,
@@ -2108,6 +2108,7 @@ impl App for Shelf {
         let stack = Tile {
             key: "stack".to_owned(),
             name: "Stack".to_owned(),
+            title: "Stack".to_owned(),
             shows_its_name: false,
             icon: Icon::Window,
             picture: None,
@@ -2129,13 +2130,18 @@ impl App for Shelf {
             icon: Icon::Start,
             told: "Leaf".to_owned(),
             leaf: "more",
+            menu: None,
         };
         let time = Half {
+            key: "time".to_owned(),
             leaf: "more",
-            parts: vec![Words::Lines(
-                vec![("The time".to_owned(), Tone::Plain)],
-                "The day".to_owned(),
-            )],
+            parts: vec![Words::Lines(Box::new(Lines {
+                all: vec![("The time".to_owned(), Tone::Plain)],
+                are_in_a_row: true,
+                size: vde_widgets::Size::Plain,
+                told: "The day".to_owned(),
+            }))],
+            menu: None,
         };
 
         Element::from(Dock {
@@ -2144,7 +2150,7 @@ impl App for Shelf {
             parts: vec![
                 Docked::Program(Box::new(stack)),
                 Docked::Knob(knob),
-                Docked::Halves(vec![time]),
+                Docked::Half(Box::new(time)),
             ],
         })
     }

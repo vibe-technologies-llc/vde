@@ -76,7 +76,7 @@ impl Faces {
         Element::row(vec![face, row])
     }
 
-    fn named(&self, name: &str) -> Option<Picture> {
+    pub fn named(&self, name: &str) -> Option<Picture> {
         if let Some(known) = self.known.borrow().get(name) {
             return known.clone();
         }

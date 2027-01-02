@@ -1,4 +1,4 @@
-use std::thread;
+use std::{os::unix::net::UnixStream, thread};
 
 use vde_core::{Modifiers, Picture, Rect, Size};
 use vde_protocol::client::{
@@ -33,6 +33,7 @@ pub struct OpenWindow {
     pub desk: Option<u32>,
     pub is_here: bool,
     pub size: Size,
+    pub lies: Option<Rect>,
     pub is_active: bool,
     pub is_minimized: bool,
     pub is_maximized: bool,
@@ -96,6 +97,45 @@ struct Heard {
 }
 
 impl OpenWindow {
+    pub fn without_a_desktop(identifier: &str, app_id: &str, title: &str) -> Option<Self> {
+        let (ours, _) = UnixStream::pair().ok()?;
+        let connection = Connection::from_socket(ours).ok()?;
+        let raw = VdeWindowV1::inert(connection.backend().downgrade());
+
+        Some(Self {
+            identifier: identifier.to_owned(),
+            title: title.to_owned(),
+            app_id: app_id.to_owned(),
+            ..Self::told_of(raw, connection)
+        })
+    }
+
+    fn told_of(raw: VdeWindowV1, connection: Connection) -> Self {
+        Self {
+            identifier: String::new(),
+            process: None,
+            title: String::new(),
+            app_id: String::new(),
+            icon_name: None,
+            icon: None,
+            screen: String::new(),
+            desk: None,
+            is_here: true,
+            size: Size::default(),
+            lies: None,
+            is_active: false,
+            is_minimized: false,
+            is_maximized: false,
+            is_filling: false,
+            stays_on_top: false,
+            is_kept_from_captures: false,
+            is_hung: false,
+            asks_to_be_seen: false,
+            raw,
+            connection,
+        }
+    }
+
     pub fn activate(&self) {
         self.raw.activate();
 
@@ -377,28 +417,12 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            vde_windows_v1::Event::Window { id } => heard.open.windows.push(OpenWindow {
-                identifier: String::new(),
-                process: None,
-                title: String::new(),
-                app_id: String::new(),
-                icon_name: None,
-                icon: None,
-                screen: String::new(),
-                desk: None,
-                is_here: true,
-                size: Size::default(),
-                is_active: false,
-                is_minimized: false,
-                is_maximized: false,
-                is_filling: false,
-                stays_on_top: false,
-                is_kept_from_captures: false,
-                is_hung: false,
-                asks_to_be_seen: false,
-                raw: id,
-                connection: heard.connection.clone(),
-            }),
+            vde_windows_v1::Event::Window { id } => {
+                let window = OpenWindow::told_of(id, heard.connection.clone());
+
+                heard.open.windows.push(window);
+            }
+
             vde_windows_v1::Event::Films { count } => heard.open.films = count,
             vde_windows_v1::Event::Remotes { count } => heard.open.remotes = count,
             vde_windows_v1::Event::Layout { layout } => heard.open.layout = layout,
@@ -500,6 +524,13 @@ impl Dispatch<VdeWindowV1, ()> for Heard {
             vde_window_v1::Event::Asks { is_asking } => window.asks_to_be_seen = is_asking == 1,
 
             vde_window_v1::Event::Size { width, height } => window.size = Size { width, height },
+
+            vde_window_v1::Event::Lies {
+                x,
+                y,
+                width,
+                height,
+            } => window.lies = Some(Rect::new(x, y, width, height)),
 
             vde_window_v1::Event::Maximized { is_maximized } => {
                 window.is_maximized = is_maximized == 1;

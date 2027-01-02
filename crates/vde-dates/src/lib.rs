@@ -226,6 +226,30 @@ impl Dates {
         )
     }
 
+    pub fn date_in_numbers(&self, date: Date) -> String {
+        let (day, month, year) = (date.day(), date.month(), date.year());
+
+        match self.order {
+            Order::DayFirst {
+                after_the_day: ".", ..
+            } => format!("{day}.{month}.{year}"),
+            Order::DayFirst { .. } => format!("{day:02}/{month:02}/{year}"),
+            Order::MonthFirst => format!("{month}/{day}/{year}"),
+
+            Order::YearFirst { .. } | Order::AllOfIt { .. } => {
+                format!("{year}-{month:02}-{day:02}")
+            }
+        }
+    }
+
+    pub fn time_with_its_seconds(&self, time: Time) -> String {
+        let (hours, minutes, half) = self.time_in_parts(time);
+        let between = self.before_the_minutes;
+        let clock = format!("{hours}{between}{minutes}{between}{:02}", time.second());
+
+        half.map_or_else(|| clock.clone(), |half| format!("{clock} {half}"))
+    }
+
     pub fn day_in_two_lines(&self, date: Date) -> [String; 2] {
         [
             self.short_days[of_the_week(date)].to_owned(),
@@ -411,6 +435,23 @@ mod tests {
 
     fn of(locale: &str) -> Dates {
         Dates::in_the_region(locale, Hours::Language)
+    }
+
+    #[test]
+    fn a_date_in_numbers_and_a_time_with_seconds_follow_the_region() {
+        let (day, now) = (date(2027, 1, 2), time(14, 5, 9, 0));
+
+        for (locale, numbers, clock) in [
+            ("en_GB", "02/01/2027", "14:05:09"),
+            ("en_US", "1/2/2027", "2:05:09 PM"),
+            ("de_DE", "2.1.2027", "14:05:09"),
+            ("ja_JP", "2027-01-02", "14:05:09"),
+        ] {
+            let dates = of(locale);
+
+            assert_eq!(dates.date_in_numbers(day), numbers, "{locale}");
+            assert_eq!(dates.time_with_its_seconds(now), clock, "{locale}");
+        }
     }
 
     #[test]

@@ -548,7 +548,7 @@ impl Shell {
         const ASKING: u32 = 3;
         const MACROS: u32 = 1;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 8;
+        const SHELL: u32 = 9;
         const LOOKOUT: u32 = 6;
         const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
@@ -1454,15 +1454,21 @@ impl Shell {
                     }
                 }
 
+                let lay = self.desktop.window(window).map(|known| known.floating);
+
                 self.x11_is_drawn(window);
                 self.frame_the_window(window);
                 self.settle(window);
                 self.adjust_popups();
 
+                let lies = self.desktop.window(window).map(|known| known.floating);
+
                 if icon_changed {
                     self.ask_for_icons();
                     self.tell_the_watchers();
                     self.icon_changed(window);
+                } else if lies != lay && !self.is_in_the_hand(window) {
+                    self.tell_the_watchers();
                 }
             }
 

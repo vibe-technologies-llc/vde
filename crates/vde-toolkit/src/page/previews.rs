@@ -3,12 +3,14 @@ use vde_widgets::{Icon, Ink, Measure, Rect, mixed, named};
 
 use super::{Deed, Pen};
 use crate::previews::{
-    AROUND, AROUND_ROWS, BETWEEN, BETWEEN_ROWS, HEAD, INSIDE, Preview, Previews, ROW, Spread,
-    card_around,
+    AROUND, AROUND_ROWS, HEAD, INSIDE, LIST, Preview, Previews, ROW, Spread, card_around,
 };
 
 const CORNER: f32 = 9.0;
 const CORNER_OF_A_ROW: f32 = 7.0;
+const CORNER_OF_A_CROSS: f32 = 5.0;
+const CORNER_OF_THE_LARGE: f32 = 5.0;
+const CORNER_OF_THE_LEAF: f32 = 11.0;
 const HOVER: f32 = 0.07;
 const PRESS: f32 = 0.13;
 const IN_FRONT: f32 = 0.2;
@@ -16,33 +18,173 @@ const BEFORE_THE_NAME: f32 = 8.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_previews(&mut self, previews: &Previews<M>, rect: Rect) {
-        match previews.spread() {
-            Spread::Cards { share } => self.draw_the_cards_of_windows(previews, rect, share),
-            Spread::Rows => self.draw_the_rows_of_windows(previews, rect),
+        match (previews.spread(), previews.windows.first()) {
+            (Spread::Card, Some(window)) => {
+                let (wide, tall) = card_around(window.on_a_card(previews.is_upright));
+                let around = self.on.of(AROUND);
+
+                let card = Rect::new(
+                    (rect.x + around).round(),
+                    (rect.y + around).round(),
+                    self.on.of(wide).round(),
+                    self.on.of(tall).round(),
+                );
+
+                self.draw_the_card_of_a_window(window, card);
+            }
+
+            _ => self.draw_the_list_of_windows(previews, rect),
         }
     }
 
-    fn draw_the_cards_of_windows(&mut self, previews: &Previews<M>, rect: Rect, share: f32) {
-        let around = self.on.of(AROUND);
-        let mut at = (rect.x + around, rect.y + around);
+    fn draw_the_list_of_windows(&mut self, previews: &Previews<M>, rect: Rect) {
+        const TINTED: f32 = 0.035;
 
-        for (window, picture) in previews.windows.iter().zip(previews.pictures(share)) {
-            let (wide, tall) = card_around(picture);
+        let wear = *self.on.wear;
+        let list = Rect {
+            width: self.on.of(LIST).round(),
+            ..self.view
+        };
+        let large = Rect {
+            x: list.right(),
+            width: (self.view.right() - list.right()).max(0.0),
+            ..self.view
+        };
+        let foot = self.on.of(previews.foot());
+        let ground = mixed(self.behind, wear.text, TINTED);
+        let thin = self.on.thin();
 
-            let card = Rect::new(
-                at.0.round(),
-                at.1.round(),
-                self.on.of(wide).round(),
-                self.on.of(tall).round(),
-            );
+        self.on.fill(list, ground, self.on.of(CORNER_OF_THE_LEAF));
+        self.on.fill(
+            Rect {
+                x: list.right() - self.on.of(CORNER_OF_THE_LEAF),
+                width: self.on.of(CORNER_OF_THE_LEAF),
+                ..list
+            },
+            ground,
+            0.0,
+        );
+        self.on.fill(
+            Rect {
+                width: thin,
+                ..large
+            },
+            wear.line,
+            0.0,
+        );
 
-            self.draw_the_card_of_a_window(window, card);
+        let outer = self.on.clip_within(Rect {
+            height: (list.height - foot).max(0.0),
+            ..list
+        });
 
-            if previews.is_upright {
-                at.1 += self.on.of(tall + BETWEEN);
-            } else {
-                at.0 += self.on.of(wide + BETWEEN);
-            }
+        self.draw_the_rows_of_windows(previews, rect, list, ground);
+        self.on.clip_to(outer);
+
+        if let Some((name, means)) = &previews.another {
+            let at = Rect {
+                y: list.bottom() - foot,
+                height: foot,
+                ..list
+            };
+
+            self.draw_what_opens_another(name, means, at, ground);
+        }
+
+        let shown = self
+            .look
+            .previewed
+            .and_then(|who| {
+                previews
+                    .windows
+                    .iter()
+                    .find(|window| who_of_a_preview(&window.window) == who)
+            })
+            .or_else(|| previews.windows.iter().find(|window| window.is_in_front))
+            .or(previews.windows.first());
+
+        if let Some(shown) = shown {
+            self.draw_the_large_one(previews, shown, large);
+        }
+    }
+
+    fn draw_the_large_one(&mut self, previews: &Previews<M>, window: &Preview<M>, large: Rect) {
+        let (wide, tall) = window.within(previews.room_for_the_large());
+
+        let slot = large.centered(self.on.of(wide), self.on.of(tall));
+        let (radius, line) = (self.on.of(CORNER_OF_THE_LARGE), self.on.wear.line);
+        let thin = self.on.thin();
+        let behind = self.behind;
+
+        if self.look.shows_live_windows && !window.is_put_away {
+            self.miniatures.push((window.window.clone(), slot));
+        } else {
+            self.draw_in_place_of_a_window(window, slot, behind);
+        }
+
+        self.on.border(slot.inset(-thin), line, radius + thin, thin);
+        self.target(
+            named(("the large one", &window.window)),
+            slot,
+            Deed::Say(window.brought.clone()),
+            window.menu.clone(),
+        );
+        self.told(&window.title);
+
+        if let Some(target) = self.targets.last_mut() {
+            target.is_passed_by_keys = true;
+        }
+    }
+
+    fn draw_what_opens_another(&mut self, name: &str, means: &M, foot: Rect, ground: Rgb) {
+        const SIGN: f32 = 16.0;
+        const BESIDE: f32 = 9.0;
+        const AFTER: f32 = 11.0;
+
+        let wear = *self.on.wear;
+        let who = named("another window");
+        let (around, thin) = (self.on.of(AROUND_ROWS), self.on.thin());
+        let row = Rect::new(
+            foot.x + around,
+            foot.bottom() - around - self.on.of(ROW),
+            foot.width - 2.0 * around,
+            self.on.of(ROW),
+        );
+
+        self.on.fill(
+            Rect {
+                height: thin,
+                ..foot
+            },
+            wear.raised,
+            0.0,
+        );
+
+        let over = mixed(ground, wear.text, HOVER);
+        let behind = self.light(who, row, (ground, over), self.on.of(CORNER_OF_A_ROW), true);
+        let sign = Rect {
+            x: row.x + self.on.of(BESIDE),
+            width: self.on.of(SIGN),
+            ..row
+        };
+        let left = sign.right() + self.on.of(AFTER);
+
+        self.on
+            .icon_within(sign, SIGN, Icon::Plus, wear.faint, behind);
+        self.on.left(
+            Rect {
+                x: left,
+                width: (row.right() - left).max(0.0),
+                ..row
+            },
+            name,
+            Ink::of(wear.faint, behind),
+        );
+        self.target(who, row, Deed::Say(means.clone()), None);
+        self.told(name);
+
+        if let Some(target) = self.targets.last_mut() {
+            target.is_passed_by_keys = true;
         }
     }
 
@@ -75,39 +217,121 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.ring_in(who_of_a_preview(&window.window), card, radius);
     }
 
-    fn draw_the_rows_of_windows(&mut self, previews: &Previews<M>, rect: Rect) {
-        let (tall, gap, around) = (
-            self.on.of(ROW),
-            self.on.of(BETWEEN_ROWS),
-            self.on.of(AROUND_ROWS),
-        );
-        let ground = self.on.wear.ground;
-        let outer = self.on.clip_within(Rect {
-            y: self.view.y + around,
-            height: (self.view.height - 2.0 * around).max(0.0),
-            ..self.view
-        });
+    fn draw_the_rows_of_windows(
+        &mut self,
+        previews: &Previews<M>,
+        rect: Rect,
+        list: Rect,
+        ground: Rgb,
+    ) {
+        const BESIDE: f32 = 9.0;
+        const CROSS: f32 = 22.0;
+        const SIGN: f32 = 12.0;
+        const BEFORE_A_CROSS: f32 = 6.0;
+        const BESIDE_A_CROSS: f32 = 5.0;
+
+        let wear = *self.on.wear;
+        let (tall, around) = (self.on.of(ROW), self.on.of(AROUND_ROWS));
+        let radius = self.on.of(CORNER_OF_A_ROW);
 
         for (at, window) in previews.windows.iter().enumerate() {
             let row = Rect::new(
-                rect.x + around,
-                (rect.y + around + at as f32 * (tall + gap)).round(),
-                rect.width - 2.0 * around,
+                list.x + around,
+                (rect.y + around + at as f32 * tall).round(),
+                list.width - 2.0 * around,
                 tall.round(),
             );
-            let radius = self.on.of(CORNER_OF_A_ROW);
 
-            let behind = self.draw_under_a_window(window, row, ground, radius);
+            if row.bottom() < list.y || row.y > list.bottom() {
+                self.target_a_window(window, row);
+                continue;
+            }
 
-            self.draw_the_head_of_a_window(
-                window,
-                row.inset(self.on.of((ROW - HEAD) / 2.0)),
-                behind,
+            let who = who_of_a_preview(&window.window);
+            let is_reached =
+                self.is_pointed(row) || self.look.is_led_by_keys && self.look.focused == Some(who);
+            let over = mixed(ground, wear.text, HOVER);
+
+            let behind = self.light(who, row, (ground, over), radius, true);
+            let side = self.on.of(CROSS);
+            let cross = Rect::new(
+                row.right() - self.on.of(BESIDE_A_CROSS) - side,
+                row.y + (row.height - side) / 2.0,
+                side,
+                side,
             );
-            self.ring_in(who_of_a_preview(&window.window), row, radius);
-        }
+            let right = if is_reached {
+                cross.x - self.on.of(BEFORE_A_CROSS)
+            } else {
+                row.right() - self.on.of(BESIDE)
+            };
+            let left = row.x + self.on.of(BESIDE);
+            let tone = match (window.is_in_front, window.is_put_away) {
+                (true, _) => wear.accent_ink,
+                (false, true) => wear.faint,
+                (false, false) => wear.text,
+            };
 
-        self.on.clip_to(outer);
+            self.on.left(
+                Rect {
+                    x: left,
+                    width: (right - left).max(0.0),
+                    ..row
+                },
+                &window.title,
+                Ink::of(tone, behind),
+            );
+            self.target_a_window(window, row);
+
+            if is_reached {
+                self.draw_a_cross_of_a_window(window, cross, SIGN, behind);
+            }
+
+            self.ring_in(who, row, radius);
+        }
+    }
+
+    fn target_a_window(&mut self, window: &Preview<M>, rect: Rect) {
+        self.target(
+            who_of_a_preview(&window.window),
+            rect,
+            Deed::Preview {
+                brought: window.brought.clone(),
+                closed: window.closed.clone(),
+            },
+            window.menu.clone(),
+        );
+        self.told(&window.title);
+    }
+
+    fn draw_a_cross_of_a_window(
+        &mut self,
+        window: &Preview<M>,
+        cross: Rect,
+        side: f32,
+        behind: Rgb,
+    ) {
+        let wear = *self.on.wear;
+        let who = named(("closes", &window.window));
+        let is_pointed = self.is_pointed(cross);
+        let over = mixed(behind, wear.text, PRESS);
+
+        let ground = self.light(
+            who,
+            cross,
+            (behind, over),
+            self.on.of(CORNER_OF_A_CROSS),
+            true,
+        );
+        let ink = if is_pointed { wear.text } else { wear.faint };
+
+        self.on.icon_within(cross, side, Icon::Close, ink, ground);
+        self.target(who, cross, Deed::Say(window.closed.clone()), None);
+        self.told(vde_words::common::close());
+
+        if let Some(target) = self.targets.last_mut() {
+            target.is_passed_by_keys = true;
+        }
     }
 
     fn draw_under_a_window(
@@ -131,16 +355,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let behind = self.light(who, rect, (rest, over), radius, true);
 
-        self.target(
-            who,
-            rect,
-            Deed::Preview {
-                brought: window.brought.clone(),
-                closed: window.closed.clone(),
-            },
-            window.menu.clone(),
-        );
-        self.told(&window.title);
+        self.target_a_window(window, rect);
 
         behind
     }
@@ -151,7 +366,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const AROUND_A_CROSS: f32 = 4.0;
 
         let wear = *self.on.wear;
-        let who = named(("closes", &window.window));
         let icon = Rect {
             width: self.on.of(SIDE_OF_AN_ICON),
             ..head
@@ -186,22 +400,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on.left(name, &window.title, Ink::of(tone, behind));
 
-        let is_pointed = self.is_pointed(cross);
-        let over = mixed(behind, wear.text, PRESS);
-        let radius = self.on.of(CORNER_OF_A_ROW);
-
-        let ground = self.light(who, cross, (behind, over), radius, true);
-
-        let ink = if is_pointed { wear.text } else { wear.faint };
-
-        self.on
-            .icon_within(cross, SIDE_OF_A_CROSS, Icon::Close, ink, ground);
-        self.target(who, cross, Deed::Say(window.closed.clone()), None);
-        self.told(vde_words::common::close());
-
-        if let Some(target) = self.targets.last_mut() {
-            target.is_passed_by_keys = true;
-        }
+        self.draw_a_cross_of_a_window(window, cross, SIDE_OF_A_CROSS, behind);
     }
 
     fn draw_in_place_of_a_window(&mut self, window: &Preview<M>, slot: Rect, behind: Rgb) {

@@ -370,6 +370,10 @@ impl Welcome {
         });
         let shown = [
             (words::icons(), vde_config::Buttons::Icons),
+            (
+                words::panel_name_of_the_active(),
+                vde_config::Buttons::OnlyTheActive,
+            ),
             (words::panel_names(), vde_config::Buttons::Names),
         ];
         let is_upright = matches!(now, Edge::Left | Edge::Right);

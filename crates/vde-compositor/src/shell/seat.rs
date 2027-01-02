@@ -1122,6 +1122,7 @@ impl Shell {
         {
             self.land(window, before);
             self.keeps_its_bar_in_reach(window);
+            self.tell_the_watchers();
         }
     }
 
@@ -1193,7 +1194,10 @@ impl Shell {
         match self.seat.grab.take() {
             None => {}
 
-            Some(Grab::Moves { window, .. }) => self.keeps_its_bar_in_reach(window),
+            Some(Grab::Moves { window, .. }) => {
+                self.keeps_its_bar_in_reach(window);
+                self.tell_the_watchers();
+            }
 
             Some(Grab::Resizes { window, .. }) => {
                 self.seat.look = Look::ARROW;

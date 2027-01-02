@@ -1,17 +1,18 @@
 use std::rc::Rc;
 
 use vde_programs::Entry as Program;
+use vde_taskbar::{Chosen, name_of};
 use vde_toolkit::{
     BarButton, Element, Leads, Menus,
-    config::{Bindings, Does, Settings},
+    config::{Bindings, Does, Part, Settings},
     wayland::{OpenWindow, screens_here},
     widgets::{Entry, Icon},
 };
 use vde_words::common;
 
-use crate::{Message, arranging, said_of, stacks::Stack, words};
+use crate::{Message, said_of, stacks::Stack, words};
 
-type Menu = Vec<Vec<Entry<Message>>>;
+pub type Menu = Vec<Vec<Entry<Message>>>;
 
 pub const fn entry(icon: Icon, text: String, means: Message) -> Entry<Message> {
     Entry {
@@ -124,16 +125,27 @@ pub fn menu_of_the_panel(settings: &Settings, task_manager: Option<&Program>) ->
         ),
         all_windows(&settings.keys),
     ];
-    let shapes = vec![
-        entry(
-            Icon::Edit,
-            words::customise_the_taskbar().to_owned(),
-            Message::Parts(arranging::Asked::Begin),
-        ),
-        settings_of_the_taskbar(),
-    ];
+    let shapes = vec![settings_of_the_taskbar()];
 
     [watches, shows, shapes].into()
+}
+
+pub fn menu_of_an_item(part: Part, of_the_bar: &Rc<Menu>) -> Menus<Message> {
+    let of_the_bar = Rc::clone(of_the_bar);
+
+    Rc::new(move || {
+        std::iter::once(vec![settings_of_an_item(part)])
+            .chain(of_the_bar.iter().cloned())
+            .collect()
+    })
+}
+
+pub fn settings_of_an_item(part: Part) -> Entry<Message> {
+    entry(
+        Icon::Sliders,
+        words::item_settings(name_of(part)),
+        Message::SetUp(Chosen::Item(part)),
+    )
 }
 
 pub fn settings_of_the_taskbar() -> Entry<Message> {
@@ -403,6 +415,13 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
                 Message::Pin(stack.program.clone(), !stack.is_pinned),
             )
         });
+        let own = (!stack.program.is_empty()).then(|| {
+            entry(
+                Icon::Settings,
+                words::taskbar_settings().to_owned(),
+                Message::SetUp(Chosen::App(stack.program.clone())),
+            )
+        });
         let close = (!stack.windows.is_empty()).then(|| {
             let (text, means) = match stack.windows.as_slice() {
                 [window] if window.is_hung => (words::end_it(), Message::EndTheApp(window.clone())),
@@ -416,7 +435,7 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
         [
             windows,
             begins,
-            pin.into_iter().collect(),
+            pin.into_iter().chain(own).collect(),
             if stack.windows.len() > 1 {
                 desktops(&stack.windows, desks)
             } else {
@@ -432,13 +451,16 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use vde_programs::{Action, Entry as Program};
+    use vde_taskbar::Chosen;
     use vde_toolkit::{
-        config::Settings,
+        config::{Part, Settings},
         widgets::{Entry, Icon},
     };
 
-    use super::{menu_of_the_desktop, menu_of_the_panel, what_begins};
+    use super::{menu_of_an_item, menu_of_the_desktop, menu_of_the_panel, what_begins};
     use crate::Message;
 
     fn shown(groups: &[Vec<Entry<Message>>]) -> Vec<Vec<(Icon, &str, String)>> {
@@ -455,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_offers_the_task_manager_the_desktop_and_to_be_edited() {
+    fn the_bar_offers_the_task_manager_the_desktop_and_its_settings() {
         let manager = Program::of_a_command("btop".to_owned(), "btop".to_owned());
         let menu = menu_of_the_panel(&Settings::default(), Some(&manager));
 
@@ -467,12 +489,23 @@ mod tests {
                     (Icon::Screen, "Show desktop", "super+d".to_owned()),
                     (Icon::Windows, "Show all windows", "super+w".to_owned()),
                 ],
-                vec![
-                    (Icon::Edit, "Edit taskbar", String::new()),
-                    (Icon::Settings, "Taskbar settings", String::new()),
-                ],
+                vec![(Icon::Settings, "Taskbar settings", String::new())],
             ]
         );
+    }
+
+    #[test]
+    fn an_item_offers_its_own_settings_before_what_the_bar_offers() {
+        let of_the_bar = Rc::new(menu_of_the_panel(&Settings::default(), None));
+        let menu = menu_of_an_item(Part::Time, &of_the_bar)();
+        let first = &menu[0][0];
+
+        assert_eq!(first.text, "Clock settings");
+        assert!(matches!(
+            first.means,
+            Message::SetUp(Chosen::Item(Part::Time))
+        ));
+        assert_eq!(shown(&menu)[1..], shown(&of_the_bar));
     }
 
     #[test]

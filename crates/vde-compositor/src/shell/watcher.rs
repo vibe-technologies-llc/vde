@@ -18,10 +18,13 @@ use super::{
     icons::{SENT_ICON, held},
     offering::Audience,
     screens::Screen,
+    seat::Grab,
     surface::SurfaceId,
     toplevels::identifier_of,
 };
 use crate::words;
+
+const LIES_SINCE: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Said {
@@ -42,11 +45,19 @@ struct Said {
     asks_to_be_seen: bool,
 }
 
+#[derive(Clone, Debug)]
+struct Open {
+    window: WindowId,
+    said: Said,
+    lies: Option<Rect>,
+}
+
 #[derive(Debug)]
 struct Known {
     window: WindowId,
     raw: VdeWindowV1,
     said: Said,
+    lies: Option<Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +93,17 @@ pub struct Watcher {
 }
 
 impl Known {
+    fn lies_elsewhere(&self, now: Option<Rect>) -> bool {
+        now.is_some() && now != self.lies
+    }
+
+    fn tell_where_it_lies(&mut self, now: Option<Rect>) {
+        if self.lies_elsewhere(now) {
+            say_where_it_lies(&self.raw, now);
+            self.lies = now;
+        }
+    }
+
     fn tell(&mut self, now: &Said) {
         if self.said.title != now.title {
             self.raw.title(now.title.clone());
@@ -151,7 +173,7 @@ impl Known {
 impl Watcher {
     fn hears(
         &mut self,
-        open: &[(WindowId, Said)],
+        open: &[Open],
         Beside {
             kept_lit_by,
             films,
@@ -218,7 +240,7 @@ impl Watcher {
         }
 
         let gone = self.known.extract_if(.., |known| {
-            !open.iter().any(|(window, _)| *window == known.window)
+            !open.iter().any(|now| now.window == known.window)
         });
 
         for known in gone {
@@ -226,21 +248,28 @@ impl Watcher {
             is_news = true;
         }
 
-        for (window, now) in open {
-            match self.known.iter_mut().find(|known| known.window == *window) {
-                Some(known) if known.said == *now => {}
+        for now in open {
+            match self
+                .known
+                .iter_mut()
+                .find(|known| known.window == now.window)
+            {
+                Some(known) if known.said == now.said && !known.lies_elsewhere(now.lies) => {}
 
                 Some(known) => {
-                    known.tell(now);
+                    known.tell(&now.said);
+                    known.tell_where_it_lies(now.lies);
                     is_news = true;
                 }
 
                 None => {
-                    if let Some(raw) = self.announced(*window, now, handle) {
+                    if let Some(raw) = self.announced(now.window, &now.said, handle) {
+                        say_where_it_lies(&raw, now.lies);
                         self.known.push(Known {
-                            window: *window,
+                            window: now.window,
                             raw,
-                            said: now.clone(),
+                            said: now.said.clone(),
+                            lies: now.lies,
                         });
                         is_news = true;
                     }
@@ -465,19 +494,36 @@ impl Shell {
         }
     }
 
-    fn said_of_the_windows(&self) -> Vec<(WindowId, Said)> {
+    pub(super) const fn is_in_the_hand(&self, window: WindowId) -> bool {
+        match self.grabs() {
+            Some(
+                Grab::Moves { window: held, .. }
+                | Grab::Resizes { window: held, .. }
+                | Grab::Shares { window: held, .. }
+                | Grab::Branches { window: held, .. },
+            ) => held.0 == window.0,
+
+            None => false,
+        }
+    }
+
+    fn said_of_the_windows(&self) -> Vec<Open> {
         let focused = self
             .desktop
             .focused()
             .map(|window| self.desktop.head_of(window.id));
-        let mut open: Vec<(WindowId, Said)> = self
+        let mut open: Vec<Open> = self
             .toplevels
             .iter()
             .filter(|(id, _)| self.desktop.head_of(**id) == **id)
             .filter(|(_, toplevel)| toplevel.ruled.in_the_taskbar != Some(false))
             .filter_map(|(id, toplevel)| {
                 let window = self.desktop.window(*id)?;
-                let screen = self.screen_below(self.area_of_window(window));
+                let area = self.area_of_window(window);
+                let screen = self.screen_below(area);
+                let lies = screen
+                    .filter(|_| !self.is_in_the_hand(*id))
+                    .map(|screen| in_thousandths(area, screen.area));
                 let state = if window.is_minimized {
                     State::Minimized
                 } else if focused == Some(*id) {
@@ -488,9 +534,10 @@ impl Shell {
 
                 let stands = self.stands(*id);
 
-                Some((
-                    *id,
-                    Said {
+                Some(Open {
+                    window: *id,
+                    lies,
+                    said: Said {
                         process: toplevel
                             .of_x11()
                             .is_none()
@@ -522,11 +569,11 @@ impl Shell {
                         is_hung: stands == Stands::Hangs,
                         asks_to_be_seen: toplevel.asks_to_be_seen,
                     },
-                ))
+                })
             })
             .collect();
 
-        open.sort_by_key(|(window, _)| window.0);
+        open.sort_by_key(|open| open.window.0);
         open
     }
 }
@@ -662,6 +709,35 @@ impl Dispatch<VdeWindowV1, WindowId> for Shell {
 
             _ => {}
         }
+    }
+}
+
+fn in_thousandths(area: Rect, screen: Rect) -> Rect {
+    const WHOLE: i64 = 1000;
+
+    let share = |length: i32, of: i32| {
+        i32::try_from(i64::from(length) * WHOLE / i64::from(of.max(1))).unwrap_or(0)
+    };
+
+    Rect::new(
+        share(
+            area.origin.x.saturating_sub(screen.origin.x),
+            screen.size.width,
+        ),
+        share(
+            area.origin.y.saturating_sub(screen.origin.y),
+            screen.size.height,
+        ),
+        share(area.size.width, screen.size.width),
+        share(area.size.height, screen.size.height),
+    )
+}
+
+fn say_where_it_lies(raw: &VdeWindowV1, lies: Option<Rect>) {
+    if let Some(Rect { origin, size }) = lies
+        && raw.version() >= LIES_SINCE
+    {
+        raw.lies(origin.x, origin.y, size.width, size.height);
     }
 }
 
