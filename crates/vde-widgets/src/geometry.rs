@@ -9,7 +9,9 @@ pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const DISPLAY_BY_LARGE: f32 = 2.4;
 pub const CLOCK_BY_LARGE: f32 = 1.85;
 pub const EMOJI_BY_LARGE: f32 = 1.15;
+pub const HEADING_BY_PLAIN: f32 = 14.5 / 13.0;
 pub const TITLE_BY_PLAIN: f32 = 16.0 / 13.0;
+pub const WELCOME_BY_LARGE: f32 = 1.2;
 pub const OF_A_PICTURE: f32 = 10.5 / 13.0;
 pub const OF_A_SMALL_PICTURE: f32 = 7.3 / 13.0;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
@@ -99,8 +101,10 @@ pub enum Size {
     Small,
     #[default]
     Plain,
+    Heading,
     Title,
     Large,
+    Welcome,
     Emoji,
     Huge,
     Display,
@@ -350,8 +354,10 @@ impl Measure {
             Size::OfAPicture => self.plain.larger(OF_A_PICTURE),
             Size::Small => self.small,
             Size::Plain => self.plain,
+            Size::Heading => self.plain.larger(HEADING_BY_PLAIN),
             Size::Title => self.plain.larger(TITLE_BY_PLAIN),
             Size::Large => self.large,
+            Size::Welcome => self.large.larger(WELCOME_BY_LARGE),
             Size::Emoji => self.large.larger(EMOJI_BY_LARGE),
             Size::Huge => self.large.larger(HUGE_BY_LARGE),
             Size::Display => self.large.larger(DISPLAY_BY_LARGE),

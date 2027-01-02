@@ -84,8 +84,11 @@ The font is the person's (`[text] font`, usually Inter), and every length goes t
 | --- | --- |
 | `Plain` (1.0) | nearly everything: rows, buttons, names, titles of a card in bold |
 | `Small` (0.9) | second lines, headings of groups, times, hints |
+| `Heading` (1.1) | the name of a page within a panel that opens from the taskbar |
+| `Title` (1.2) | the name of a person and the day, on the lock and login screens |
 | `Large` (1.6) | the title of a page, a number to compare |
-| `Huge` | one thing on a whole screen, such as the time on the lock screen |
+| `Welcome` (1.85) | the greeting of the first start |
+| `Huge` | one thing on a whole screen, such as the time on the lock screen, in medium weight |
 | `Fixed`, `Code` | what a program reads: paths, commands, text files |
 
 - Weight and tone make order, not size. A row is a plain or bold name with a small faint line below it.

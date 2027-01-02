@@ -431,7 +431,7 @@ impl Welcome {
             Element::stacked(vec![
                 Element::Text(Text {
                     text: words::first_welcome().to_owned(),
-                    size: Size::Large,
+                    size: Size::Welcome,
                     tone: Tone::Plain,
                     is_bold: true,
                 }),

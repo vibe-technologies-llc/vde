@@ -1080,8 +1080,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.note_words(name, named((who, "title")), Role::Heading, &title.name);
-        self.on
-            .left(name, &title.name, Ink::of(wear.text, behind).bold());
+        self.on.left(
+            name,
+            &title.name,
+            Ink::of(wear.text, behind).sized(Size::Heading).bold(),
+        );
     }
 
     fn draw_a_heading(&mut self, text: &str, end: &Beside, rect: Rect) {
