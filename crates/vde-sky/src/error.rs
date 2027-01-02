@@ -115,7 +115,10 @@ impl From<AskError> for Error {
                 | Reason::NotWritable { .. }
                 | Reason::DiskTrouble { .. }
                 | Reason::NobodyHasTheList
-                | Reason::PieceChecksumDiffers { .. } => Self::NotUnderstood {
+                | Reason::PieceChecksumDiffers { .. }
+                | Reason::TorrentHalvesDiffer
+                | Reason::TorrentTooNew { .. }
+                | Reason::TorrentUnreadable => Self::NotUnderstood {
                     what: Malformed::Json,
                 },
             },
