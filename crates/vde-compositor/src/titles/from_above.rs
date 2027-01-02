@@ -117,16 +117,13 @@ impl Titles {
                 white().small().bold_if(is_shown),
             ),
 
-            Fill::NameOfAnotherDesk => write_on_the_wallpaper(
-                &mut on,
-                whole,
-                words::new_desktop(),
-                white().small(),
-            ),
+            Fill::NameOfAnotherDesk => {
+                write_on_the_wallpaper(&mut on, whole, words::new_desktop(), white().small())
+            }
 
             Fill::AnotherDesk { is_pointed } => {
-                const DARKENED: f32 = 0.28;
-                const LIT: f32 = 0.1;
+                const DARKENED: f32 = 0.5;
+                const LIT: f32 = 0.05;
                 const PLUS: f32 = 20.0;
 
                 let corner = on.of(CORNER_OF_A_DESK as f32);
@@ -210,17 +207,12 @@ impl Titles {
         letters: &Letters,
         (area, scale): (Rect, Scale),
     ) -> Vec<Shape> {
-        let Some(framed) = shell.frame_of(frame) else {
+        let Some(title) = shell.title_of_frame(frame) else {
             return Vec::new();
         };
         let mut seen = self.seen_from_above.borrow_mut();
 
         let icon = shell.icon_of_frame(frame, scale.to_physical(SIDE_OF_AN_ICON).unsigned_abs());
-        let title = if framed.title.is_empty() {
-            framed.app_id
-        } else {
-            framed.title
-        };
         let size = (area.size.width, area.size.height);
 
         let is_as_it_was = seen
@@ -333,10 +325,10 @@ fn write_from_the_left_on_the_wallpaper(
     ink: Ink,
 ) {
     const SHADOW: [(f32, f32, f32); 4] = [
-        (0.0, 1.0, 0.5),
-        (-1.0, 1.0, 0.2),
-        (1.0, 1.0, 0.2),
-        (0.0, 2.0, 0.25),
+        (0.0, 1.0, 0.6),
+        (-1.0, 1.0, 0.3),
+        (1.0, 1.0, 0.3),
+        (0.0, 2.0, 0.35),
     ];
 
     for (right, down, opacity) in SHADOW {

@@ -234,6 +234,7 @@ fn small_ones(desk: &Desk) -> Vec<Rect> {
 #[test]
 fn the_mouse_chooses_once_it_moved_since_the_list_is_there() {
     let mut listing = Listing::of(&["First", "Second", "Third"]);
+
     let third = listing.tile(2);
 
     listing.desk.shell.stop_switching(false);
@@ -243,7 +244,9 @@ fn the_mouse_chooses_once_it_moved_since_the_list_is_there() {
     assert_eq!(listing.chosen(), "Second");
     assert_eq!(listing.seen().pointed, None);
 
-    listing.desk.point_at(third.origin.x + 9, third.origin.y + 9);
+    listing
+        .desk
+        .point_at(third.origin.x + 9, third.origin.y + 9);
 
     assert_eq!(listing.chosen(), "First");
     assert_eq!(listing.seen().pointed, Some(2));
@@ -257,6 +260,7 @@ fn the_mouse_chooses_once_it_moved_since_the_list_is_there() {
 #[test]
 fn windows_are_seen_small_with_the_first_press_and_leave_with_the_keys() {
     let mut listing = Listing::of(&["First", "Second"]);
+
     let seen = listing.seen();
     let pictures: Vec<Rect> = seen
         .board
@@ -385,6 +389,7 @@ fn a_window_below_the_list_hears_nothing_of_the_mouse_over_it() {
 #[test]
 fn the_arrows_go_along_the_rows_of_the_list_and_between_them() {
     let mut listing = Listing::of_icons(15);
+
     let went: Vec<usize> = [
         Edge::Bottom,
         Edge::Bottom,

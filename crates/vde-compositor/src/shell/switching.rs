@@ -586,6 +586,7 @@ impl Shell {
         let pointed = switching
             .pointed
             .filter(|_| switching.pointer_was_at.is_none());
+
         let windows = switching
             .latest_first
             .iter()
@@ -602,6 +603,20 @@ impl Shell {
     }
 
     fn switched(&self, window: WindowId, shown: u32) -> Option<Switched> {
+        Some(Switched {
+            window,
+            frame: self.toplevels.get(&window)?.frame,
+            title: self.title_told_of(window)?,
+            desk: self.desktop.desk_of(window).filter(|desk| *desk != shown),
+            is_put_away: self.size_to_picture(window).is_none(),
+        })
+    }
+
+    pub fn title_of_frame(&self, frame: SurfaceId) -> Option<String> {
+        self.title_told_of(self.window_framed_by(frame)?)
+    }
+
+    fn title_told_of(&self, window: WindowId) -> Option<String> {
         let toplevel = self.toplevels.get(&window)?;
         let title = if toplevel.title.trim().is_empty() {
             &toplevel.app_id
@@ -609,16 +624,7 @@ impl Shell {
             &toplevel.title
         };
 
-        Some(Switched {
-            window,
-            frame: toplevel.frame,
-            title: self.says_how_it_stands(window, title),
-            desk: self
-                .desktop
-                .desk_of(window)
-                .filter(|desk| *desk != shown),
-            is_put_away: self.size_to_picture(window).is_none(),
-        })
+        Some(self.says_how_it_stands(window, title))
     }
 
     pub(super) fn pictured_while_switching(&self) -> Vec<(WindowId, Rect)> {

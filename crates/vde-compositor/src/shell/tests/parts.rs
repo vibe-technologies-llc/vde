@@ -72,6 +72,15 @@ pub fn bottom_panel(
     shell.get_panel(surface, Some(output), Edge::Bottom, 32, handle, ())
 }
 
+pub fn taskbar(
+    shell: &VdeShellV1,
+    surface: &WlSurface,
+    output: &WlOutput,
+    handle: &QueueHandle<Heard>,
+) -> VdeShellSurfaceV1 {
+    shell.get_panel(surface, Some(output), Edge::Bottom, 48, handle, ())
+}
+
 pub fn free_panel(
     shell: &VdeShellV1,
     surface: &WlSurface,

@@ -304,13 +304,14 @@ the window would, and is closed by the compositor as soon as the program answers
 hears Ctrl+Alt+F1 to F12 itself, and Ctrl+Alt+Backspace ends the session. Alt+Tab and the Super key are heard
 there too.
 
-**Alt+Tab is led by the compositor and drawn by `vde-launcher`** (`shell/switching.rs`, `vde_switching_v1`). The list is there with the first
-press and the windows change only as the keys are let go, so a quick press never waits for the list to be drawn. Meanwhile nobody is typed into: Tab held down goes on
-and round, the arrows and the wheel lead through it, a click takes a window, Delete or the middle button closes one, Escape leaves. Alt+\` lists
+**Alt+Tab is led and drawn by the compositor** (`shell/switching.rs`, laid out by `shell/board.rs`, drawn by `titles/switcher.rs`). No other process has a part in it, so the list is whole in the first picture
+after the press. The windows change only as the keys are let go. Meanwhile nobody is typed into: Tab held down goes on
+and round, the arrows and the wheel lead through it, the mouse chooses what it is moved to, a click takes a window, its cross, Delete or the middle button closes one, Escape leaves. Alt+\` lists
 only the windows of the program in front, and Alt+Escape sends the window in front behind all others without a list. A window that
-closes leaves the list and the next one is chosen, one that opens joins it at its end, and one whose icon changes tells the list anew. A window that waits for an answer to
-its dialog is not in it, as the dialog stands for both (`Desktop::is_kept_waiting`). The launcher only leaves room for the pictures and says where: the compositor draws the windows there itself, as they are at that
-moment, so none is copied and none is late.
+closes leaves the list and the next one is chosen, one that opens joins it at its end. A window that waits for an answer to
+its dialog is not in it, as the dialog stands for both (`Desktop::is_kept_waiting`). Windows are drawn small from the pictures they have, so none is copied and none is late, and rows that do not fit are neither laid out
+nor drawn until they are chosen. The shapes of a tile are kept until something in it changes, and its icons are asked for as the window opens, so a further press draws two tiles anew. `vde_switching_v1`, over which
+`vde-launcher` drew the list before, tells nothing any more.
 
 **It can be tried in a window.** `cargo xtask nested` builds the compositor with its feature `nested`. Then `vde-nested` stands in for
 `vde-kms`, `vde-seat` and the devices of `vde-input` (`outside.rs` picks one or the other), with the same names and the same

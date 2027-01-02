@@ -267,6 +267,13 @@ thin rails, and lie flat.
   some of what it stands for is. In a row of a list it is pressed on its own and the row stays unchosen.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
 - **The size of a window is told to its app in the lengths of this page**, the same at every scale of the screen, so that its layout does not hang on it.
+- **Alt+Tab** shows each window in its own shape: pictures of 150 (15 % of a tall screen, 220 at most) with a head of 32 above them, in rows in the middle of a card with 10 around. As windows get more, the
+  pictures get smaller (128, 108, 86 and so on), until the card takes no more than 60 % of the height. A very narrow or wide window is cut and shows its top. One that is minimized has its icon of 32 on `raised`.
+  The chosen one has 19 % of the accent and nothing else; the one pointed at has a cross at the end of its head. As icons they are 48 in cells of 76, eleven in a row, with the title of the chosen one below.
+  The card hides twice as much of what lies behind it as a search does.
+- **All windows** lie over the wallpaper, which is darkened by 42 %. The desktops stand at the top, 11 % of the width of the screen, with their names and "New desktop" at the end of the row. The windows lie below them
+  in rows that stand on one line, each nearly as tall as the others. What lies on the wallpaper itself is white with a soft shadow, in light as well. The one pointed at has a line of 2 in the accent round it
+  and a cross of 26 inside its corner, 8 from both edges. A right click opens the same menu as on its title bar.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.
 - **A row says its whole sentence.** A choice between a few values (`Setting::Choice`) is one word with a small arrow, without a ground at rest, whose arrow ends with the
@@ -437,7 +444,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - **What fades crosses over with what lies behind it as one picture**: of glass, the blur gets no stronger than its card. It is solid after a twentieth of a second while it still moves, and
   gone as soon once it leaves.
 - **Alt+Tab switches as the keys are let go.** The list is there with the first press and gone as the keys are let go, without any motion, in every style. The window that is switched to is
-  simply in front, also one that was minimized.
+  simply in front, also one that was minimized. After a quick tap the list stays until it was seen for 150 ms, while the window is in front already.
 - A question asked in a list pushes its rows down as one with them and takes them up again. What was cleared fades out as a whole before the words that say so come.
 - A leaf that opens again begins at its top, with nothing typed and on its first page, however it was left.
 - What is on as it comes into sight is on from the first picture. Only a change that is made is shown as one.

@@ -133,8 +133,8 @@ impl Pictured {
             ..100 => 118,
             100..140 => 130,
             _ => tall.max(150),
-        } * wished.line.max(USUAL_LINE)
-            / USUAL_LINE;
+        } * (wished.line.max(USUAL_LINE) + USUAL_LINE)
+            / (2 * USUAL_LINE);
 
         let widest = (tall * WIDEST / OF_ITS_HEIGHT)
             .max(least)
@@ -143,7 +143,8 @@ impl Pictured {
             window
                 .filter(|size| size.height > 0)
                 .map_or(least, |size| {
-                    (f64::from(tall) * f64::from(size.width) / f64::from(size.height)).round() as i32
+                    (f64::from(tall) * f64::from(size.width) / f64::from(size.height)).round()
+                        as i32
                 })
                 .max(least)
                 .min(widest)
@@ -176,6 +177,7 @@ impl Pictured {
 
             Self::at(tall, wished, of_a_hundred(room.width, share))
         };
+
         let within = |share: i32| {
             talls().map(at).find(|pictured| {
                 pictured.rows.height_of(pictured.rows.tiles.len())
@@ -223,7 +225,7 @@ impl Pictured {
 
 impl Board {
     const AROUND_PICTURES: i32 = 10;
-    const CALM_SHARE: i32 = 64;
+    const CALM_SHARE: i32 = 60;
     const MOST_OF_A_HUNDRED: i32 = 92;
 
     pub fn of(wished: &Wished<'_>) -> Self {
@@ -298,11 +300,12 @@ impl Board {
         laid: impl Fn(usize, usize, Rect) -> Tile,
     ) -> Self {
         let room = wished.room;
-        let most =
-            of_a_hundred(room.size.height, Self::MOST_OF_A_HUNDRED) - 2 * around - title;
+        let most = of_a_hundred(room.size.height, Self::MOST_OF_A_HUNDRED) - 2 * around - title;
         let count = rows.tiles.len();
+
         let seen = rows.that_fit(most).min(count);
         let chosen = rows.row_of(wished.chosen);
+
         let first = wished
             .first_row
             .clamp((chosen + 1).saturating_sub(seen), chosen)
@@ -442,16 +445,29 @@ mod tests {
 
     #[test]
     fn pictures_get_smaller_as_windows_get_more_and_never_leave_the_screen() {
-        for room in [ROOM, Rect::new(30, 40, 1280, 680), Rect::new(0, 0, 3840, 2112)] {
+        for room in [
+            ROOM,
+            Rect::new(30, 40, 1280, 680),
+            Rect::new(0, 0, 3840, 2112),
+        ] {
             let mut before = i32::MAX;
 
             for count in [1, 8, 30, 60] {
                 let board = board(Switcher::Pictures, room, count, 0);
-                let tall = board.seen().next().unwrap().shows.unwrap().picture.size.height;
+                let tall = board
+                    .seen()
+                    .next()
+                    .unwrap()
+                    .shows
+                    .unwrap()
+                    .picture
+                    .size
+                    .height;
 
                 assert!(room.contains(&board.card), "{count} {:?}", board.card);
                 assert!(tall <= before, "{count}");
                 assert!(board.seen().all(|tile| board.card.contains(&tile.area)));
+
                 before = tall;
             }
         }
@@ -480,7 +496,11 @@ mod tests {
         assert_eq!(board.card.size.width, 11 * 80 - 4 + 24);
         assert_eq!(board.seen().filter(|tile| tile.row == 0).count(), 11);
         assert_eq!(board.seen().last().unwrap().row, 2);
-        assert!(board.seen().all(|tile| tile.area.bottom() <= title.origin.y));
+        assert!(
+            board
+                .seen()
+                .all(|tile| tile.area.bottom() <= title.origin.y)
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use vde_config::{BEHIND_A_PANE, Glass, hidden_by_a_pane};
+use vde_config::{BEHIND_A_PANE, Glass, hidden_by_a_pane, light_of};
 use vde_core::{Picture, Rect, Rgb, Scale};
 use vde_render::{Blurred, Letters, Round, Scene, Sketched};
 use vde_theme::mixed;
@@ -158,7 +158,6 @@ impl Titles {
     }
 
     fn shapes_of_a_tile(&self, tiled: &Tiled, measure: &Measure) -> Vec<Shape> {
-        const CORNER: f32 = 9.0;
         const POINTED: f32 = 0.07;
 
         let wear = self.head.wear;
@@ -166,11 +165,9 @@ impl Titles {
 
         let whole = rect_of(tiled.tile.area);
         let behind = if tiled.is_chosen {
-            on.faded(whole, wear.accent, CHOSEN, on.of(CORNER));
-            mixed(wear.ground, wear.accent, CHOSEN)
+            tinted(&mut on, whole, wear.accent, CHOSEN)
         } else if tiled.is_pointed {
-            on.faded(whole, wear.text, POINTED, on.of(CORNER));
-            mixed(wear.ground, wear.text, POINTED)
+            tinted(&mut on, whole, wear.text, POINTED)
         } else {
             wear.ground
         };
@@ -188,6 +185,33 @@ impl Titles {
         }
 
         on.shapes
+    }
+}
+
+fn tinted(on: &mut Sketch<'_>, whole: vde_widgets::Rect, tone: Rgb, share: f32) -> Rgb {
+    const CORNER: f32 = 9.0;
+
+    let ground = on.wear.ground;
+    let wanted = mixed(ground, tone, share);
+    let corner = on.of(CORNER);
+
+    on.faded(whole, tone, veil_of(ground, tone, wanted), corner);
+    wanted
+}
+
+fn veil_of(ground: Rgb, tone: Rgb, wanted: Rgb) -> f32 {
+    let light = |colour: Rgb| {
+        [colour.red, colour.green, colour.blue]
+            .map(|channel| light_of(f32::from(channel) / 255.0))
+            .into_iter()
+            .sum::<f32>()
+    };
+    let (from, to) = (light(ground), light(tone));
+
+    if (to - from).abs() < f32::EPSILON {
+        0.0
+    } else {
+        ((light(wanted) - from) / (to - from)).clamp(0.0, 1.0)
     }
 }
 
@@ -274,11 +298,7 @@ fn draw_the_place_of_the_picture(on: &mut Sketch<'_>, tiled: &Tiled) {
         wear.ground
     };
 
-    on.fill(
-        picture.inset(-thin),
-        wear.line,
-        on.of(CORNER) + thin,
-    );
+    on.fill(picture.inset(-thin), wear.line, on.of(CORNER) + thin);
     on.fill(picture, ground, on.of(CORNER));
 
     if tiled.switched.is_put_away {
@@ -294,15 +314,18 @@ fn draw_the_place_of_the_picture(on: &mut Sketch<'_>, tiled: &Tiled) {
 }
 
 fn hides(ground: Rgb, glass: &Glass) -> f32 {
+    const CALMER_THAN_A_SEARCH: f32 = 0.5;
     const OF_A_BRIGHT_ONE: f32 = 0.6;
 
+    let seen_through = glass.seen_through() * CALMER_THAN_A_SEARCH;
     let [red, green, blue] =
         [ground.red, ground.green, ground.blue].map(|channel| f32::from(channel) / 255.0);
+
     let brightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
     let share = if brightness > BEHIND_A_PANE {
-        glass.seen_through() * OF_A_BRIGHT_ONE
+        seen_through * OF_A_BRIGHT_ONE
     } else {
-        glass.seen_through()
+        seen_through
     };
 
     hidden_by_a_pane(brightness, share).clamp(0.05, 1.0)

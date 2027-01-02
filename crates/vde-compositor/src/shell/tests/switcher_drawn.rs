@@ -8,12 +8,21 @@ use std::{
 use vde_color::{Described, Display, Stored};
 use vde_config::{Glass, Settings, Switcher};
 use vde_core::{Picture as Pixels, Rect, Scale, Size};
+use vde_protocol::client::{vde_shell_surface_v1::VdeShellSurfaceV1, vde_shell_v1::VdeShellV1};
 use vde_render::{Image, Onto, Picture, Renderer, Scene, Writing};
 use vde_theme::{Appearance, Wear};
 use vde_widgets::Thickness;
 use vde_wm::WindowId;
+use wayland_client::{
+    QueueHandle,
+    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+};
 
-use super::{Desk, LEFT, Pane, Program, screen};
+use super::{
+    Desk, Heard, LEFT, Pane, Program,
+    parts::{PART, Part, taskbar, wallpaper},
+    screen,
+};
 use crate::{
     shell::{
         Bars, Fill, Laid, Order, Piece, Shown, Subject, SurfaceId,
@@ -22,7 +31,10 @@ use crate::{
     titles::{Letterhead, Manner, Titles, cut_of},
 };
 
-const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures/switcher");
+const INTO: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../target/h/pictures/switcher"
+);
 const DRAWN_FROM: &str = "VDE_WINDOWS_DRAWN_FROM";
 const ROOM: Size = Size {
     width: 1600,
@@ -32,7 +44,12 @@ const ROOM: Size = Size {
 type Named = (&'static str, &'static str, &'static str, (i32, i32));
 
 const WINDOWS: [Named; 30] = [
-    ("heron", "heron", "Tide tables – Northport Harbour", (940, 640)),
+    (
+        "heron",
+        "heron",
+        "Tide tables – Northport Harbour",
+        (940, 640),
+    ),
     ("files", "files", "Harbour festival", (1100, 720)),
     ("terminal", "terminal", "build – ~/skerry", (700, 440)),
     ("tidepool", "tidepool", "Tidepool", (760, 500)),
@@ -88,6 +105,8 @@ const ABOVE: [(usize, (i32, i32)); 7] = [
     (5, (700, 360)),
 ];
 
+type Asks = fn(&VdeShellV1, &WlSurface, &WlOutput, &QueueHandle<Heard>) -> VdeShellSurfaceV1;
+
 #[derive(Clone, Copy, Debug)]
 struct Look {
     name: &'static str,
@@ -104,7 +123,7 @@ struct Drawn<'a> {
     titles: Titles,
     look: Look,
     pictures: HashMap<SurfaceId, Picture>,
-    wallpaper: Picture,
+    _parts: Vec<(Program, Part)>,
 }
 
 fn dark() -> Look {
@@ -124,6 +143,7 @@ fn read_from_the_folder(named: &str) -> Option<(Size, Vec<u8>)> {
     fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
         let name = entry.file_name().into_string().ok()?;
         let (width, height) = name.strip_prefix(&begins)?.split_once('x')?;
+
         let size = Size {
             width: width.parse().ok()?,
             height: height.parse().ok()?,
@@ -157,8 +177,8 @@ fn icon_of(app: &str) -> WindowIcon {
         .into_iter()
         .map(|side: u32| {
             let length = side as i32;
-            let (size, bytes) = read_from_the_folder(&format!("icon-{app}-{side}"))
-                .unwrap_or_else(|| {
+            let (size, bytes) =
+                read_from_the_folder(&format!("icon-{app}-{side}")).unwrap_or_else(|| {
                     plain(
                         Size {
                             width: length,
@@ -205,11 +225,13 @@ impl<'a> Drawn<'a> {
         let mut desk = Desk::new();
 
         desk.shell.show_on(vec![Shown {
-            size: Scale::nearest(look.scale).unwrap().area(Rect {
-                size: ROOM,
-                ..Rect::default()
-            })
-            .size,
+            size: Scale::nearest(look.scale)
+                .unwrap()
+                .area(Rect {
+                    size: ROOM,
+                    ..Rect::default()
+                })
+                .size,
             ..screen("DP-1", look.scale)
         }]);
         desk.shell.has_bars(Bars {
@@ -228,6 +250,25 @@ impl<'a> Drawn<'a> {
             ("light", [0xd8, 0xc0, 0x90, 0xff], [0xfb, 0xfa, 0xfa, 0xff])
         };
         let mut pictures = HashMap::new();
+
+        let parts = [
+            ("wall", wallpaper as Asks, ROOM, tone.1),
+            ("bar", taskbar as Asks, Size { height: 48, ..ROOM }, tone.2),
+        ]
+        .map(|(art, asks, size, pixel)| {
+            let mut program = desk.let_in(PART);
+
+            let part = program.shown_part(&mut desk, asks);
+            let surface = desk.shell.parts.last().unwrap().surface;
+            let art = read_from_the_folder(&format!("{art}-{}", tone.0));
+
+            pictures.insert(
+                surface,
+                taken_up(renderer, &art.unwrap_or_else(|| plain(size, pixel))),
+            );
+            (program, part)
+        })
+        .into();
         let mut programs = Vec::new();
 
         for (art, app, title, (width, height)) in windows.iter().rev() {
@@ -261,12 +302,6 @@ impl<'a> Drawn<'a> {
             programs.push((program, pane));
         }
 
-        let wallpaper = taken_up(
-            renderer,
-            &read_from_the_folder(&format!("wall-{}", tone.0))
-                .unwrap_or_else(|| plain(ROOM, tone.1)),
-        );
-
         Self {
             desk,
             _programs: programs,
@@ -274,7 +309,7 @@ impl<'a> Drawn<'a> {
             titles,
             look,
             pictures,
-            wallpaper,
+            _parts: parts,
         }
     }
 
@@ -292,7 +327,12 @@ impl<'a> Drawn<'a> {
     fn puts_away(&mut self, title: &str) {
         let window = self.titled(title);
 
-        self.desk.shell.desktop.window_mut(window).unwrap().is_minimized = true;
+        self.desk
+            .shell
+            .desktop
+            .window_mut(window)
+            .unwrap()
+            .is_minimized = true;
     }
 
     fn scene(&self) -> Scene {
@@ -307,18 +347,7 @@ impl<'a> Drawn<'a> {
             stored: Stored::default(),
             is_opaque: opacity >= 1.0,
         };
-        let darkened = if shell.overview.is_some() { 0.58 } else { 1.0 };
         let mut scene = Scene::default();
-
-        scene.image(image(
-            &self.wallpaper,
-            scale.area(Rect {
-                size: ROOM,
-                ..Rect::default()
-            }),
-            vde_core::Seen::WHOLE,
-            darkened,
-        ));
 
         for laid in shell.laid(Subject::AllAsItMoves) {
             match laid {
@@ -379,6 +408,7 @@ impl<'a> Drawn<'a> {
                 ..Rect::default()
             })
             .size;
+
         let mut canvas = self
             .renderer
             .canvas_to_read(Onto::plain(Size { width, height }), &Display::SRGB)

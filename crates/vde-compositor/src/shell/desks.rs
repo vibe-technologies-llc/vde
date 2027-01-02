@@ -67,14 +67,16 @@ impl Pager {
             screen,
             states,
             names,
-        } in desks {
+        } in desks
+        {
             let known = self.groups.iter().position(|group| group.screen == *screen);
             let Some(at) = known.or_else(|| self.grouped(screen, handle)) else {
                 continue;
             };
 
             is_news |= known.is_none();
-            is_news |= self.groups[at].hears(&self.raw, (states, names), outputs_of(screen), handle);
+            is_news |=
+                self.groups[at].hears(&self.raw, (states, names), outputs_of(screen), handle);
         }
 
         if is_news {

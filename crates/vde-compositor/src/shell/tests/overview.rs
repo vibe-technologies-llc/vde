@@ -536,6 +536,7 @@ fn the_right_button_asks_for_the_menu_of_a_window_where_it_was_pressed() {
     let mut desk = Desk::new();
 
     let mut panel = desk.let_in(Guest::Part);
+
     let _bar = panel.shown_part(&mut desk, parts::panel);
     let mut watcher = watching(&mut desk);
     let mut program = desk.enter();

@@ -333,11 +333,13 @@ impl Shell {
         let room = (free.size.width - 2 * FROM_THE_EDGE - gaps).max(1);
         let parts = i64::from(count) * i64::from(whole.width)
             + i64::from(if has_another { whole.height } else { 0 });
+
         let most = (i64::from(room) * i64::from(whole.width) / parts.max(1)) as i32;
 
         let width = (whole.width * OF_A_HUNDRED / 100).clamp(1, most.max(1));
         let height = (width * whole.height / whole.width.max(1)).max(1);
         let another = has_another.then_some((OfTheDesks::Another, height));
+
         let widths = (0..count)
             .map(|desk| (OfTheDesks::Desk(desk), width))
             .chain(another);
@@ -1030,7 +1032,7 @@ fn away_from(from: Rect, to: Rect, toward: Edge) -> Option<i64> {
 }
 
 fn darkened(share: f64) -> f32 {
-    const LEFT_OVER: f64 = 0.58;
+    const LEFT_OVER: f64 = 0.3;
 
     (1.0 - share * (1.0 - LEFT_OVER)) as f32
 }
