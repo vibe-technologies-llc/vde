@@ -1,4 +1,4 @@
-use std::{net::IpAddr, rc::Rc, thread, time::Duration};
+use std::{fs, net::IpAddr, rc::Rc, thread, time::Duration};
 
 use vde_config::{MOST_TUNNEL_APPS, Settings, TunnelApps, TunnelAppsMode, normalize_app_id};
 use vde_core::Secret;
@@ -103,6 +103,7 @@ pub struct Changing {
     programs: Vec<Program>,
     apps_sought: String,
     apps_fault: Option<AppsFault>,
+    nss_resolve_outside_vpn: bool,
     is_applying_apps: bool,
     own_key: Option<Secret>,
     public_key: Option<WireGuardKey>,
@@ -409,6 +410,7 @@ impl Changing {
             programs: Vec::new(),
             apps_sought: String::new(),
             apps_fault: None,
+            nss_resolve_outside_vpn: lookups_use_nss_resolve(),
             is_applying_apps: false,
             own_key: None,
             public_key: None,
@@ -438,6 +440,12 @@ impl Changing {
     #[cfg(test)]
     pub fn with_apps_fault(mut self, fault: AppsFault) -> Self {
         self.apps_fault = Some(fault);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_nss_resolve(mut self, uses_resolve: bool) -> Self {
+        self.nss_resolve_outside_vpn = uses_resolve;
         self
     }
 
@@ -648,7 +656,7 @@ impl Changing {
                 read.turn(ways, move |turned| {
                     let outcome = match turned {
                         Ok(kept) => {
-                            if mode == TunnelAppsMode::All && may_steer_tunnel_apps() {
+                            if mode == TunnelAppsMode::All {
                                 let _ = clear_tunnel_apps();
                             }
 
@@ -842,6 +850,18 @@ impl Changing {
 
         if let Some(fault) = &self.apps_fault {
             parts.push(Element::prose(fault.told(mode), Tone::Danger));
+        }
+
+        if mode == TunnelAppsMode::Only && self.nss_resolve_outside_vpn {
+            parts.push(Element::prose(
+                words::vpn_apps_nss_resolve_only(),
+                Tone::Warning,
+            ));
+        } else if mode == TunnelAppsMode::Except && self.nss_resolve_outside_vpn {
+            parts.push(Element::prose(
+                words::vpn_apps_nss_resolve_except(),
+                Tone::Faint,
+            ));
         }
 
         if mode == TunnelAppsMode::Only
@@ -1392,6 +1412,68 @@ pub(super) fn number_trouble(typed: &str) -> Option<&'static str> {
     number_typed(typed).is_none().then(words::vpn_bad_number)
 }
 
+fn lookups_use_nss_resolve() -> bool {
+    fs::read_to_string("/etc/nsswitch.conf")
+        .is_ok_and(|contents| nsswitch_uses_resolve_before_dns(&contents))
+}
+
+fn nsswitch_uses_resolve_before_dns(contents: &str) -> bool {
+    let mut joined = String::new();
+
+    for raw in contents.lines() {
+        let line = raw.split('#').next().unwrap_or("");
+        let trimmed = line.trim_end();
+
+        if let Some(continued) = trimmed.strip_suffix('\\') {
+            joined.push_str(continued);
+            joined.push(' ');
+            continue;
+        }
+
+        joined.push_str(trimmed);
+
+        if let Some((db, rest)) = joined.split_once(':')
+            && db.trim() == "hosts"
+        {
+            return hosts_has_resolve_before_dns(rest);
+        }
+
+        joined.clear();
+    }
+
+    false
+}
+
+fn hosts_has_resolve_before_dns(spec: &str) -> bool {
+    let mut in_bracket = false;
+
+    for token in spec.split_whitespace() {
+        if in_bracket {
+            if token.ends_with(']') {
+                in_bracket = false;
+            }
+
+            continue;
+        }
+
+        if token.starts_with('[') {
+            if !token.ends_with(']') {
+                in_bracket = true;
+            }
+
+            continue;
+        }
+
+        match token {
+            "resolve" => return true,
+            "dns" => return false,
+            _ => {}
+        }
+    }
+
+    false
+}
+
 fn told(asked: Asked) -> Message {
     Message::Networks(Network::Tunnel(asked))
 }
@@ -1763,7 +1845,9 @@ mod tests {
             sample_program("org.mozilla.firefox", "Firefox", "Web browser"),
             sample_program("org.gnome.Geary", "Geary", "Email client"),
         ];
-        let mut page = Changing::showing(Tunnel::unknown("Office"), read).with_programs(programs);
+        let mut page = Changing::showing(Tunnel::unknown("Office"), read)
+            .with_programs(programs)
+            .with_nss_resolve(true);
         let mut settings = Settings::default();
         let mut desk = Desk::<Message>::default();
         let faces = Faces::default();
@@ -1785,7 +1869,14 @@ mod tests {
 
         assert!(view_except.contains("No apps excluded yet."));
         assert!(view_except.contains("Changes apply the next time an app starts."));
-        assert!(view_except.contains("systemd-resolved IPC"));
+        assert!(
+            view_except.contains(
+                "The names of sites these apps visit are still looked up through the VPN."
+            )
+        );
+        assert!(view_except.contains(
+            "Flatpak apps, background services, and apps that reuse an open window may not follow this rule."
+        ));
 
         page.take(Asked::LookApps("fire".to_owned()), 1, &mut desk);
 
@@ -1896,14 +1987,65 @@ mod tests {
 
                 if mode == TunnelAppsMode::Except {
                     assert!(rendered.contains("Excluded apps still use the VPN."));
-                    assert!(!rendered.contains("Direct queries to 127.0.0.53"));
+                    assert!(!rendered.contains("Direct queries to local resolvers"));
                 } else {
                     assert!(
                         rendered.contains("Selected apps will not start while this VPN is on.")
                     );
-                    assert!(rendered.contains("Direct queries to 127.0.0.53"));
+                    assert!(rendered.contains("Direct queries to local resolvers"));
                 }
             }
         }
+    }
+
+    #[test]
+    fn nsswitch_resolve_warning_is_shown_only_when_resolve_precedes_dns() {
+        assert!(super::nsswitch_uses_resolve_before_dns(
+            "hosts: files myhostname mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns\n"
+        ));
+        assert!(super::nsswitch_uses_resolve_before_dns(
+            "# hosts: files dns\nhosts: files resolve\n"
+        ));
+        assert!(!super::nsswitch_uses_resolve_before_dns(
+            "hosts: files dns resolve\n"
+        ));
+        assert!(!super::nsswitch_uses_resolve_before_dns(
+            "hosts: files dns myhostname\n"
+        ));
+
+        let uuid = "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11";
+        let mut read = kept();
+
+        read.uuid = uuid.to_owned();
+
+        let mut settings = Settings::default();
+
+        settings.vpn.tunnels.insert(
+            uuid.to_owned(),
+            vde_config::TunnelApps {
+                mode: TunnelAppsMode::Only,
+                apps: vec!["org.mozilla.firefox".to_owned()],
+            },
+        );
+
+        let faces = Faces::default();
+        let with_resolve =
+            Changing::showing(Tunnel::unknown("Office"), read.clone()).with_nss_resolve(true);
+
+        let text_with = rendered_text(&with_resolve.apps(&settings, &faces));
+
+        assert!(
+            text_with
+                .contains("The names of sites these apps visit are looked up outside the VPN.")
+        );
+
+        let without_resolve =
+            Changing::showing(Tunnel::unknown("Office"), read).with_nss_resolve(false);
+        let text_without = rendered_text(&without_resolve.apps(&settings, &faces));
+
+        assert!(
+            !text_without
+                .contains("The names of sites these apps visit are looked up outside the VPN.")
+        );
     }
 }

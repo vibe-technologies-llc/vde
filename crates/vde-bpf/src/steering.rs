@@ -74,14 +74,16 @@ const CFG_MATCH_V6_OFFSET: i16 = 52;
 const FLAG_REWRITE_ALL_DNS: u32 = 1 << 0;
 const FLAG_HAS_TARGET_V4: u32 = 1 << 1;
 const FLAG_HAS_TARGET_V6: u32 = 1 << 2;
-const FLAG_BLOCK_LOOPBACK_DNS: u32 = 1 << 3;
+const FLAG_BLOCK_LOOPBACK_DNS_V4: u32 = 1 << 3;
+const FLAG_BLOCK_LOOPBACK_DNS_V6: u32 = 1 << 4;
 
 const DNS_PORT: u16 = 53;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
     pub rewrite_all_dns: bool,
-    pub block_loopback_dns: bool,
+    pub block_loopback_dns_v4: bool,
+    pub block_loopback_dns_v6: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -116,8 +118,12 @@ impl SteeringConfig {
             flag_bits |= FLAG_HAS_TARGET_V6;
         }
 
-        if self.flags.block_loopback_dns {
-            flag_bits |= FLAG_BLOCK_LOOPBACK_DNS;
+        if self.flags.block_loopback_dns_v4 {
+            flag_bits |= FLAG_BLOCK_LOOPBACK_DNS_V4;
+        }
+
+        if self.flags.block_loopback_dns_v6 {
+            flag_bits |= FLAG_BLOCK_LOOPBACK_DNS_V6;
         }
 
         put_u32(&mut out, CFG_MARK_OFFSET as usize, self.mark);
@@ -186,9 +192,39 @@ pub fn attach_in_memory<T: AsFd>(cgroup: T, config: &SteeringConfig) -> Result<A
     Ok(Attached { kernel })
 }
 
-pub fn attach_and_pin<T: AsFd>(cgroup: T, pin_dir: &Path, config: &SteeringConfig) -> Result<()> {
-    unpin_all(pin_dir)?;
-    ensure_pin_dir(pin_dir)?;
+pub fn all_pins_present(pin_dir: &Path) -> bool {
+    PROGRAMS
+        .into_iter()
+        .chain([CONFIG_MAP])
+        .all(|name| pin_dir.join(name).exists())
+}
+
+pub fn next_gen_name(uid_dir: &Path) -> String {
+    let highest = fs::read_dir(uid_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_prefix("g-")?
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(0);
+
+    format!("g-{}", highest + 1)
+}
+
+pub fn attach_and_pin_into<T: AsFd>(
+    cgroup: T,
+    gen_dir: &Path,
+    config: &SteeringConfig,
+) -> Result<()> {
+    ensure_pin_dir(gen_dir)?;
 
     let mut kernel = Ebpf::load(&object_that_steers()?)?;
 
@@ -199,16 +235,24 @@ pub fn attach_and_pin<T: AsFd>(cgroup: T, pin_dir: &Path, config: &SteeringConfi
             .map(CONFIG_MAP)
             .ok_or(Error::Missing { name: CONFIG_MAP })?;
 
-        config_map.pin(pin_dir.join(CONFIG_MAP))?;
-        load_and_attach(&mut kernel, cgroup.as_fd(), Some(pin_dir))?;
+        config_map.pin(gen_dir.join(CONFIG_MAP))?;
+        load_and_attach(&mut kernel, cgroup.as_fd(), Some(gen_dir))?;
         Ok(())
     })();
 
     if outcome.is_err() {
-        let _ = unpin_all(pin_dir);
+        let _ = remove_pin_dir(gen_dir);
     }
 
     outcome
+}
+
+pub fn attach_and_pin<T: AsFd>(cgroup: T, uid_dir: &Path, config: &SteeringConfig) -> Result<()> {
+    let keep = next_gen_name(uid_dir);
+    let gen_dir = uid_dir.join(&keep);
+
+    attach_and_pin_into(cgroup, &gen_dir, config)?;
+    cleanup_other_pins(uid_dir, &keep)
 }
 
 pub fn update_pinned(pin_dir: &Path, config: &SteeringConfig) -> Result<()> {
@@ -219,7 +263,60 @@ pub fn update_pinned(pin_dir: &Path, config: &SteeringConfig) -> Result<()> {
     Ok(())
 }
 
-pub fn unpin_all(pin_dir: &Path) -> Result<()> {
+pub fn cleanup_other_pins(uid_dir: &Path, keep_name: &str) -> Result<()> {
+    if !uid_dir.exists() {
+        return Ok(());
+    }
+
+    let entries = fs::read_dir(uid_dir).map_err(|source| Error::Io {
+        path: uid_dir.to_path_buf(),
+        source,
+    })?;
+
+    for entry in entries {
+        let entry = entry.map_err(|source| Error::Io {
+            path: uid_dir.to_path_buf(),
+            source,
+        })?;
+
+        if entry.file_name().to_str() == Some(keep_name) {
+            continue;
+        }
+
+        let path = entry.path();
+
+        if path.is_dir() {
+            remove_pin_dir(&path)?;
+        } else if let Err(source) = fs::remove_file(&path)
+            && source.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(Error::Io { path, source });
+        }
+    }
+
+    Ok(())
+}
+
+pub fn unpin_all(uid_dir: &Path) -> Result<()> {
+    if !uid_dir.exists() {
+        return Ok(());
+    }
+
+    cleanup_other_pins(uid_dir, "")?;
+
+    if let Err(source) = fs::remove_dir(uid_dir)
+        && source.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(Error::Io {
+            path: uid_dir.to_path_buf(),
+            source,
+        });
+    }
+
+    Ok(())
+}
+
+fn remove_pin_dir(pin_dir: &Path) -> Result<()> {
     if !pin_dir.exists() {
         return Ok(());
     }
@@ -462,14 +559,13 @@ fn redirect_v4_program() -> Written {
     ]);
     to_rewrite.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
 
-    to_rewrite.push(all.jumps(Step::goes_on_later_if_it_is(
-        EIGHTH,
-        ipv4_nbo(Ipv4Addr::new(127, 0, 0, 53)),
-    )));
-    to_rewrite.push(all.jumps(Step::goes_on_later_if_it_is(
-        EIGHTH,
-        ipv4_nbo(Ipv4Addr::new(127, 0, 0, 54)),
-    )));
+    all.does([
+        Step::copies(SECOND, EIGHTH),
+        Step::sets_32(THIRD, ipv4_first_octet_mask()),
+        Step::masks_reg(SECOND, THIRD),
+        Step::sets_32(THIRD, ipv4_loopback_net()),
+    ]);
+    to_rewrite.push(all.jumps(Step::goes_on_later_if_same(SECOND, THIRD)));
 
     all.does([Step::reads_32_bits(
         THIRD,
@@ -525,23 +621,18 @@ fn redirect_v4_program() -> Written {
     all.lands(&no_target);
     all.does([
         Step::copies(SECOND, NINTH),
-        Step::masks(SECOND, FLAG_BLOCK_LOOPBACK_DNS as i32),
+        Step::masks(SECOND, FLAG_BLOCK_LOOPBACK_DNS_V4 as i32),
     ]);
     to_allow.push(all.jumps(Step::goes_on_later_if_it_is(SECOND, 0)));
 
-    let deny_53 = all.jumps(Step::goes_on_later_if_it_is(
-        EIGHTH,
-        ipv4_nbo(Ipv4Addr::new(127, 0, 0, 53)),
-    ));
-    let deny_54 = all.jumps(Step::goes_on_later_if_it_is(
-        EIGHTH,
-        ipv4_nbo(Ipv4Addr::new(127, 0, 0, 54)),
-    ));
+    all.does([
+        Step::copies(SECOND, EIGHTH),
+        Step::sets_32(THIRD, ipv4_first_octet_mask()),
+        Step::masks_reg(SECOND, THIRD),
+        Step::sets_32(THIRD, ipv4_loopback_net()),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
 
-    to_allow.push(all.jumps(Step::goes_on_later()));
-
-    all.lands(&deny_53);
-    all.lands(&deny_54);
     all.does([Step::sets(RESULT, DENY), Step::ends()]);
 
     for jump in &to_allow {
@@ -620,7 +711,7 @@ fn redirect_v6_program() -> Written {
 
     let mut all = Written::default();
     let mut to_allow: Vec<Jump> = Vec::new();
-    let mut to_rewrite: Vec<Jump> = Vec::new();
+    let mut to_deny: Vec<Jump> = Vec::new();
 
     all.does([
         Step::copies(SIXTH, FIRST),
@@ -649,11 +740,135 @@ fn redirect_v6_program() -> Written {
         ]);
     }
 
+    let mut not_mapped = Vec::with_capacity(3);
+
+    all.does([Step::reads_32_bits(SECOND, STACK, ORIG_AT)]);
+    not_mapped.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
+    all.does([Step::reads_32_bits(SECOND, STACK, ORIG_AT + 4)]);
+    not_mapped.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
+    all.does([
+        Step::reads_32_bits(SECOND, STACK, ORIG_AT + 8),
+        Step::sets_32(THIRD, ipv4_mapped_word2()),
+    ]);
+    not_mapped.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
+
+    let mut mapped_rewrite: Vec<Jump> = Vec::new();
+
+    all.does([
+        Step::reads_32_bits(EIGHTH, STACK, ORIG_AT + 12),
+        Step::copies(SECOND, NINTH),
+        Step::masks(SECOND, FLAG_REWRITE_ALL_DNS as i32),
+    ]);
+    mapped_rewrite.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
+
+    all.does([
+        Step::copies(SECOND, EIGHTH),
+        Step::sets_32(THIRD, ipv4_first_octet_mask()),
+        Step::masks_reg(SECOND, THIRD),
+        Step::sets_32(THIRD, ipv4_loopback_net()),
+    ]);
+    mapped_rewrite.push(all.jumps(Step::goes_on_later_if_same(SECOND, THIRD)));
+
+    all.does([Step::reads_32_bits(
+        THIRD,
+        SEVENTH,
+        CFG_MATCH_V4_COUNT_OFFSET,
+    )]);
+
+    for index in 0..MOST_MATCH_V4 {
+        to_allow.push(all.jumps(Step::goes_on_later_if_at_most(THIRD, index as i32)));
+        all.does([Step::reads_32_bits(
+            FOURTH,
+            SEVENTH,
+            CFG_MATCH_V4_OFFSET + (index as i16) * 4,
+        )]);
+        mapped_rewrite.push(all.jumps(Step::goes_on_later_if_same(EIGHTH, FOURTH)));
+    }
+
+    to_allow.push(all.jumps(Step::goes_on_later()));
+
+    for jump in &mapped_rewrite {
+        all.lands(jump);
+    }
+
+    all.does([
+        Step::copies(SECOND, NINTH),
+        Step::masks(SECOND, FLAG_HAS_TARGET_V4 as i32),
+    ]);
+
+    let mapped_no_target = all.jumps(Step::goes_on_later_if_it_is(SECOND, 0));
+
+    all.does([Step::reads_32_bits(THIRD, SEVENTH, CFG_TARGET_V4_OFFSET)]);
+    to_allow.push(all.jumps(Step::goes_on_later_if_same(EIGHTH, THIRD)));
+
+    all.does([
+        Step::copies(FIRST, SIXTH),
+        Step::calls(Helper::TellsTheSocket),
+        Step::writes(STACK, COOKIE_AT, RESULT),
+    ]);
+    all.loads_map(FIRST, PEERS4_MAP);
+    all.does([
+        Step::copies(SECOND, STACK),
+        Step::adds(SECOND, i32::from(COOKIE_AT)),
+        Step::copies(THIRD, STACK),
+        Step::adds(THIRD, i32::from(ORIG_AT + 12)),
+        Step::sets(FOURTH, 0),
+        Step::calls(Helper::PutsIn),
+        Step::reads_32_bits(THIRD, SEVENTH, CFG_TARGET_V4_OFFSET),
+        Step::writes_32_bits(SIXTH, ADDR_IP6_OFFSET + 12, THIRD),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later()));
+
+    all.lands(&mapped_no_target);
+    all.does([
+        Step::copies(SECOND, NINTH),
+        Step::masks(SECOND, FLAG_BLOCK_LOOPBACK_DNS_V4 as i32),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later_if_it_is(SECOND, 0)));
+
+    all.does([
+        Step::copies(SECOND, EIGHTH),
+        Step::sets_32(THIRD, ipv4_first_octet_mask()),
+        Step::masks_reg(SECOND, THIRD),
+        Step::sets_32(THIRD, ipv4_loopback_net()),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
+    to_deny.push(all.jumps(Step::goes_on_later()));
+
+    for jump in &not_mapped {
+        all.lands(jump);
+    }
+
+    let mut to_rewrite: Vec<Jump> = Vec::new();
+
     all.does([
         Step::copies(SECOND, NINTH),
         Step::masks(SECOND, FLAG_REWRITE_ALL_DNS as i32),
     ]);
     to_rewrite.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
+
+    let loopback_v6 = Ipv6Addr::LOCALHOST.octets();
+    let mut not_v6_loopback = Vec::with_capacity(4);
+
+    for word in 0..4_i16 {
+        let expected = u32::from_ne_bytes(
+            loopback_v6[(word as usize) * 4..(word as usize) * 4 + 4]
+                .try_into()
+                .unwrap(),
+        );
+
+        all.does([
+            Step::reads_32_bits(SECOND, STACK, ORIG_AT + word * 4),
+            Step::sets_32(THIRD, expected),
+        ]);
+        not_v6_loopback.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
+    }
+
+    to_rewrite.push(all.jumps(Step::goes_on_later()));
+
+    for jump in &not_v6_loopback {
+        all.lands(jump);
+    }
 
     all.does([Step::reads_32_bits(
         THIRD,
@@ -741,11 +956,9 @@ fn redirect_v6_program() -> Written {
     all.lands(&no_target);
     all.does([
         Step::copies(SECOND, NINTH),
-        Step::masks(SECOND, FLAG_BLOCK_LOOPBACK_DNS as i32),
+        Step::masks(SECOND, FLAG_BLOCK_LOOPBACK_DNS_V6 as i32),
     ]);
     to_allow.push(all.jumps(Step::goes_on_later_if_it_is(SECOND, 0)));
-
-    let loopback_v6 = Ipv6Addr::LOCALHOST.octets();
 
     for word in 0..4_i16 {
         let expected = u32::from_ne_bytes(
@@ -759,6 +972,10 @@ fn redirect_v6_program() -> Written {
             Step::sets_32(THIRD, expected),
         ]);
         to_allow.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
+    }
+
+    for jump in &to_deny {
+        all.lands(jump);
     }
 
     all.does([Step::sets(RESULT, DENY), Step::ends()]);
@@ -795,7 +1012,58 @@ fn restore_v6_program() -> Written {
 
     all.does([
         Step::copies(SEVENTH, RESULT),
-        Step::reads_32_bits(SECOND, SEVENTH, CFG_FLAGS_OFFSET),
+        Step::reads_32_bits(NINTH, SEVENTH, CFG_FLAGS_OFFSET),
+    ]);
+
+    let mut not_mapped = Vec::with_capacity(3);
+
+    all.does([Step::reads_32_bits(SECOND, SIXTH, ADDR_IP6_OFFSET)]);
+    not_mapped.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
+    all.does([Step::reads_32_bits(SECOND, SIXTH, ADDR_IP6_OFFSET + 4)]);
+    not_mapped.push(all.jumps(Step::goes_on_later_unless_it_is(SECOND, 0)));
+    all.does([
+        Step::reads_32_bits(SECOND, SIXTH, ADDR_IP6_OFFSET + 8),
+        Step::sets_32(THIRD, ipv4_mapped_word2()),
+    ]);
+    not_mapped.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
+
+    all.does([
+        Step::copies(SECOND, NINTH),
+        Step::masks(SECOND, FLAG_HAS_TARGET_V4 as i32),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later_if_it_is(SECOND, 0)));
+
+    all.does([
+        Step::reads_32_bits(SECOND, SIXTH, ADDR_IP6_OFFSET + 12),
+        Step::reads_32_bits(THIRD, SEVENTH, CFG_TARGET_V4_OFFSET),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later_unless_same(SECOND, THIRD)));
+
+    all.does([
+        Step::copies(FIRST, SIXTH),
+        Step::calls(Helper::TellsTheSocket),
+        Step::writes(STACK, COOKIE_AT, RESULT),
+    ]);
+    all.loads_map(FIRST, PEERS4_MAP);
+    all.does([
+        Step::copies(SECOND, STACK),
+        Step::adds(SECOND, i32::from(COOKIE_AT)),
+        Step::calls(Helper::LooksUp),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later_if_it_is(RESULT, 0)));
+
+    all.does([
+        Step::reads_32_bits(SECOND, RESULT, 0),
+        Step::writes_32_bits(SIXTH, ADDR_IP6_OFFSET + 12, SECOND),
+    ]);
+    to_allow.push(all.jumps(Step::goes_on_later()));
+
+    for jump in &not_mapped {
+        all.lands(jump);
+    }
+
+    all.does([
+        Step::copies(SECOND, NINTH),
         Step::masks(SECOND, FLAG_HAS_TARGET_V6 as i32),
     ]);
     to_allow.push(all.jumps(Step::goes_on_later_if_it_is(SECOND, 0)));
@@ -840,11 +1108,16 @@ fn dns_port_be() -> i32 {
     i32::from(u16::from_ne_bytes(DNS_PORT.to_be_bytes()))
 }
 
-fn ipv4_nbo(ip: Ipv4Addr) -> i32 {
-    let raw = u32::from_ne_bytes(ip.octets());
+fn ipv4_first_octet_mask() -> u32 {
+    u32::from_ne_bytes([0xff, 0, 0, 0])
+}
 
-    debug_assert!(raw <= i32::MAX as u32);
-    raw as i32
+fn ipv4_loopback_net() -> u32 {
+    u32::from_ne_bytes([127, 0, 0, 0])
+}
+
+fn ipv4_mapped_word2() -> u32 {
+    u32::from_ne_bytes([0, 0, 0xff, 0xff])
 }
 
 fn put_u32(out: &mut [u8], at: usize, value: u32) {
@@ -864,10 +1137,10 @@ mod tests {
         ADDR_IP4_OFFSET, ADDR_IP6_OFFSET, ADDR_PORT_OFFSET, ALLOW, BYPASS_MARK, CFG_FLAGS_OFFSET,
         CFG_MARK_OFFSET, CFG_MATCH_V4_COUNT_OFFSET, CFG_MATCH_V4_OFFSET, CFG_MATCH_V6_COUNT_OFFSET,
         CFG_MATCH_V6_OFFSET, CFG_TARGET_V4_OFFSET, CFG_TARGET_V6_OFFSET, CONFIG_MAP, CONFIG_SIZE,
-        DENY, DNS_PORT, FLAG_BLOCK_LOOPBACK_DNS, FLAG_HAS_TARGET_V4, FLAG_HAS_TARGET_V6,
-        FLAG_REWRITE_ALL_DNS, Flags, PEERS4_MAP, PEERS6_MAP, SOCK_MARK_OFFSET, SteeringConfig,
-        TUNNEL_APP_MARK, object_that_steers, redirect_v4_program, redirect_v6_program,
-        restore_v4_program, restore_v6_program, sock_create_program,
+        DENY, DNS_PORT, FLAG_BLOCK_LOOPBACK_DNS_V4, FLAG_BLOCK_LOOPBACK_DNS_V6, FLAG_HAS_TARGET_V4,
+        FLAG_HAS_TARGET_V6, FLAG_REWRITE_ALL_DNS, Flags, PEERS4_MAP, PEERS6_MAP, SOCK_MARK_OFFSET,
+        SteeringConfig, TUNNEL_APP_MARK, object_that_steers, redirect_v4_program,
+        redirect_v6_program, restore_v4_program, restore_v6_program, sock_create_program,
     };
     use crate::asm::{Helper, Step, Written};
 
@@ -954,6 +1227,14 @@ mod tests {
                     }
 
                     other => panic!("unexpected mask target {other:?} at {pc}"),
+                },
+
+                0x5f => match (regs[dst], regs[src]) {
+                    (Value::Scalar(left), Value::Scalar(right)) => {
+                        regs[dst] = Value::Scalar(left & right);
+                    }
+
+                    (left, right) => panic!("unexpected mask_reg {left:?} & {right:?} at {pc}"),
                 },
 
                 0x61 => {
@@ -1369,7 +1650,8 @@ mod tests {
                 mark: TUNNEL_APP_MARK,
                 flags: Flags {
                     rewrite_all_dns: true,
-                    block_loopback_dns: true,
+                    block_loopback_dns_v4: false,
+                    block_loopback_dns_v6: true,
                 },
                 target_v4: Some(Ipv4Addr::new(10, 8, 0, 1)),
                 target_v6: None,
@@ -1391,8 +1673,10 @@ mod tests {
         assert_eq!(read_v4(&https), Ipv4Addr::new(198, 51, 100, 9));
 
         for original in [
+            Ipv4Addr::new(127, 0, 0, 1),
             Ipv4Addr::new(127, 0, 0, 53),
             Ipv4Addr::new(127, 0, 0, 54),
+            Ipv4Addr::new(127, 1, 2, 3),
             Ipv4Addr::new(192, 168, 77, 1),
             Ipv4Addr::new(203, 0, 113, 200),
         ] {
@@ -1424,7 +1708,8 @@ mod tests {
             mark: BYPASS_MARK,
             flags: Flags {
                 rewrite_all_dns: false,
-                block_loopback_dns: false,
+                block_loopback_dns_v4: false,
+                block_loopback_dns_v6: false,
             },
             target_v4: Some(Ipv4Addr::new(192, 168, 77, 1)),
             target_v6: None,
@@ -1432,6 +1717,22 @@ mod tests {
             match_v6: Vec::new(),
         }
         .encoded();
+
+        for loopback in [
+            Ipv4Addr::new(127, 0, 0, 1),
+            Ipv4Addr::new(127, 0, 0, 53),
+            Ipv4Addr::new(127, 255, 0, 1),
+        ] {
+            env.cookie += 1;
+
+            let mut ctx = sock_addr_v4(loopback, DNS_PORT);
+
+            assert_eq!(
+                run_bpf(&redirect, &mut ctx, &mut env, &[ADDR_IP4_OFFSET]),
+                ALLOW as u64
+            );
+            assert_eq!(read_v4(&ctx), Ipv4Addr::new(192, 168, 77, 1));
+        }
 
         let mut matched_high_bit = sock_addr_v4(Ipv4Addr::new(198, 51, 100, 200), DNS_PORT);
 
@@ -1458,30 +1759,33 @@ mod tests {
             mark: TUNNEL_APP_MARK,
             flags: Flags {
                 rewrite_all_dns: true,
-                block_loopback_dns: true,
+                block_loopback_dns_v4: true,
+                block_loopback_dns_v6: false,
             },
             target_v4: None,
-            target_v6: None,
+            target_v6: Some("fd08::1".parse().unwrap()),
             match_v4: Vec::new(),
             match_v6: Vec::new(),
         }
         .encoded();
 
-        let mut stub53 = sock_addr_v4(Ipv4Addr::new(127, 0, 0, 53), DNS_PORT);
-        let mut stub54 = sock_addr_v4(Ipv4Addr::new(127, 0, 0, 54), DNS_PORT);
+        for loopback in [
+            Ipv4Addr::new(127, 0, 0, 1),
+            Ipv4Addr::new(127, 0, 0, 53),
+            Ipv4Addr::new(127, 0, 0, 54),
+            Ipv4Addr::new(127, 42, 0, 9),
+        ] {
+            let mut ctx = sock_addr_v4(loopback, DNS_PORT);
 
-        assert_eq!(
-            run_bpf(&redirect, &mut stub53, &mut env, &[ADDR_IP4_OFFSET]),
-            DENY as u64
-        );
-        assert_eq!(
-            run_bpf(&redirect, &mut stub54, &mut env, &[ADDR_IP4_OFFSET]),
-            DENY as u64
-        );
+            assert_eq!(
+                run_bpf(&redirect, &mut ctx, &mut env, &[ADDR_IP4_OFFSET]),
+                DENY as u64
+            );
+        }
     }
 
     #[test]
-    fn v6_dns_redirect_and_restore_handle_only_except_and_loopback_denial() {
+    fn v6_dns_redirect_and_restore_handle_only_except_mapped_v4_and_per_family_loopback() {
         let redirect = redirect_v6_program();
         let restore = restore_v6_program();
         let v6_writes = [
@@ -1490,16 +1794,20 @@ mod tests {
             ADDR_IP6_OFFSET + 8,
             ADDR_IP6_OFFSET + 12,
         ];
+        let tun_dns_v4 = Ipv4Addr::new(10, 8, 0, 1);
+        let lan_dns_v4 = Ipv4Addr::new(192, 168, 77, 1);
         let tun_dns: Ipv6Addr = "fd08::1".parse().unwrap();
         let lan_dns: Ipv6Addr = "2001:db8:77::1".parse().unwrap();
+
         let mut env = BpfEnv {
             config: SteeringConfig {
                 mark: TUNNEL_APP_MARK,
                 flags: Flags {
                     rewrite_all_dns: true,
-                    block_loopback_dns: true,
+                    block_loopback_dns_v4: false,
+                    block_loopback_dns_v6: false,
                 },
-                target_v4: None,
+                target_v4: Some(tun_dns_v4),
                 target_v6: Some(tun_dns),
                 match_v4: Vec::new(),
                 match_v6: Vec::new(),
@@ -1523,6 +1831,27 @@ mod tests {
         );
         assert_eq!(read_v6(&ctx), lan_dns);
 
+        for mapped_orig in [
+            Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped(),
+            Ipv4Addr::new(127, 0, 0, 53).to_ipv6_mapped(),
+            lan_dns_v4.to_ipv6_mapped(),
+        ] {
+            env.cookie += 1;
+
+            let mut mapped_ctx = sock_addr_v6(mapped_orig, DNS_PORT);
+
+            assert_eq!(
+                run_bpf(&redirect, &mut mapped_ctx, &mut env, &v6_writes),
+                ALLOW as u64
+            );
+            assert_eq!(read_v6(&mapped_ctx), tun_dns_v4.to_ipv6_mapped());
+            assert_eq!(
+                run_bpf(&restore, &mut mapped_ctx, &mut env, &v6_writes),
+                ALLOW as u64
+            );
+            assert_eq!(read_v6(&mapped_ctx), mapped_orig);
+        }
+
         let mut other = sock_addr_v6("2606:4700:4700::1111".parse().unwrap(), DNS_PORT);
 
         assert_eq!(
@@ -1538,22 +1867,66 @@ mod tests {
             mark: BYPASS_MARK,
             flags: Flags {
                 rewrite_all_dns: false,
-                block_loopback_dns: false,
+                block_loopback_dns_v4: false,
+                block_loopback_dns_v6: false,
             },
-            target_v4: None,
+            target_v4: Some(lan_dns_v4),
             target_v6: Some(lan_dns),
-            match_v4: Vec::new(),
+            match_v4: vec![tun_dns_v4],
             match_v6: vec![tun_dns],
         }
         .encoded();
 
-        let mut matched = sock_addr_v6(tun_dns, DNS_PORT);
+        for orig in [tun_dns, Ipv6Addr::LOCALHOST] {
+            env.cookie += 1;
+
+            let mut matched = sock_addr_v6(orig, DNS_PORT);
+
+            assert_eq!(
+                run_bpf(&redirect, &mut matched, &mut env, &v6_writes),
+                ALLOW as u64
+            );
+            assert_eq!(read_v6(&matched), lan_dns);
+            assert_eq!(
+                run_bpf(&restore, &mut matched, &mut env, &v6_writes),
+                ALLOW as u64
+            );
+            assert_eq!(read_v6(&matched), orig);
+        }
+
+        for orig_v4 in [
+            Ipv4Addr::new(127, 0, 0, 1),
+            Ipv4Addr::new(127, 0, 0, 53),
+            tun_dns_v4,
+        ] {
+            env.cookie += 1;
+
+            let mapped_orig = orig_v4.to_ipv6_mapped();
+            let mut matched = sock_addr_v6(mapped_orig, DNS_PORT);
+
+            assert_eq!(
+                run_bpf(&redirect, &mut matched, &mut env, &v6_writes),
+                ALLOW as u64
+            );
+            assert_eq!(read_v6(&matched), lan_dns_v4.to_ipv6_mapped());
+            assert_eq!(
+                run_bpf(&restore, &mut matched, &mut env, &v6_writes),
+                ALLOW as u64
+            );
+            assert_eq!(read_v6(&matched), mapped_orig);
+        }
+
+        let mut unmatched_mapped =
+            sock_addr_v6(Ipv4Addr::new(1, 1, 1, 1).to_ipv6_mapped(), DNS_PORT);
 
         assert_eq!(
-            run_bpf(&redirect, &mut matched, &mut env, &v6_writes),
+            run_bpf(&redirect, &mut unmatched_mapped, &mut env, &v6_writes),
             ALLOW as u64
         );
-        assert_eq!(read_v6(&matched), lan_dns);
+        assert_eq!(
+            read_v6(&unmatched_mapped),
+            Ipv4Addr::new(1, 1, 1, 1).to_ipv6_mapped()
+        );
 
         let mut unmatched = sock_addr_v6("2606:4700:4700::1111".parse().unwrap(), DNS_PORT);
 
@@ -1570,21 +1943,69 @@ mod tests {
             mark: TUNNEL_APP_MARK,
             flags: Flags {
                 rewrite_all_dns: true,
-                block_loopback_dns: true,
+                block_loopback_dns_v4: false,
+                block_loopback_dns_v6: true,
             },
-            target_v4: None,
+            target_v4: Some(tun_dns_v4),
             target_v6: None,
             match_v4: Vec::new(),
             match_v6: Vec::new(),
         }
         .encoded();
 
-        let mut loopback = sock_addr_v6(Ipv6Addr::LOCALHOST, DNS_PORT);
+        let mut loopback_v6 = sock_addr_v6(Ipv6Addr::LOCALHOST, DNS_PORT);
 
         assert_eq!(
-            run_bpf(&redirect, &mut loopback, &mut env, &v6_writes),
+            run_bpf(&redirect, &mut loopback_v6, &mut env, &v6_writes),
             DENY as u64
         );
+
+        let mut mapped_stub_when_v4_present =
+            sock_addr_v6(Ipv4Addr::new(127, 0, 0, 53).to_ipv6_mapped(), DNS_PORT);
+
+        assert_eq!(
+            run_bpf(
+                &redirect,
+                &mut mapped_stub_when_v4_present,
+                &mut env,
+                &v6_writes
+            ),
+            ALLOW as u64
+        );
+        assert_eq!(
+            read_v6(&mapped_stub_when_v4_present),
+            tun_dns_v4.to_ipv6_mapped()
+        );
+
+        env.config = SteeringConfig {
+            mark: TUNNEL_APP_MARK,
+            flags: Flags {
+                rewrite_all_dns: true,
+                block_loopback_dns_v4: true,
+                block_loopback_dns_v6: false,
+            },
+            target_v4: None,
+            target_v6: Some(tun_dns),
+            match_v4: Vec::new(),
+            match_v6: Vec::new(),
+        }
+        .encoded();
+
+        let mut mapped_loopback_denied =
+            sock_addr_v6(Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped(), DNS_PORT);
+
+        assert_eq!(
+            run_bpf(&redirect, &mut mapped_loopback_denied, &mut env, &v6_writes),
+            DENY as u64
+        );
+
+        let mut v6_loopback_rewritten = sock_addr_v6(Ipv6Addr::LOCALHOST, DNS_PORT);
+
+        assert_eq!(
+            run_bpf(&redirect, &mut v6_loopback_rewritten, &mut env, &v6_writes),
+            ALLOW as u64
+        );
+        assert_eq!(read_v6(&v6_loopback_rewritten), tun_dns);
     }
 
     #[test]
@@ -1593,7 +2014,8 @@ mod tests {
             mark: BYPASS_MARK,
             flags: Flags {
                 rewrite_all_dns: true,
-                block_loopback_dns: true,
+                block_loopback_dns_v4: true,
+                block_loopback_dns_v6: true,
             },
             target_v4: Some(Ipv4Addr::new(10, 8, 0, 1)),
             target_v6: Some("fd08::1".parse::<Ipv6Addr>().unwrap()),
@@ -1619,7 +2041,8 @@ mod tests {
             FLAG_REWRITE_ALL_DNS
                 | FLAG_HAS_TARGET_V4
                 | FLAG_HAS_TARGET_V6
-                | FLAG_BLOCK_LOOPBACK_DNS
+                | FLAG_BLOCK_LOOPBACK_DNS_V4
+                | FLAG_BLOCK_LOOPBACK_DNS_V6
         );
         assert_eq!(
             &raw[CFG_TARGET_V4_OFFSET as usize..CFG_TARGET_V4_OFFSET as usize + 4],

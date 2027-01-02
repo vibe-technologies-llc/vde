@@ -679,6 +679,78 @@ const LAN_DNS_V6: &str = "[2001:db8:77::1]:53";
 const TUN_DNS_V4: &str = "10.8.0.1:53";
 const TUN_DNS_V6: &str = "[fd08::1]:53";
 const STUB_DNS_V4: &str = "127.0.0.53:53";
+const LOOPBACK_DNS_V4: &str = "127.0.0.1:53";
+const LOOPBACK_DNS_V6: &str = "[::1]:53";
+const MAPPED_STUB_DNS: &str = "[::ffff:127.0.0.53]:53";
+const MAPPED_LOOPBACK_DNS: &str = "[::ffff:127.0.0.1]:53";
+const MAPPED_TUN_DNS: &str = "[::ffff:10.8.0.1]:53";
+const MAPPED_LAN_DNS: &str = "[::ffff:192.168.77.1]:53";
+
+fn probe_mapped_v6(kind: &str, to: &str) -> io::Result<(String, SocketAddr)> {
+    const SCRIPT: &str = "\
+import errno, socket, sys
+kind, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+stype = socket.SOCK_STREAM if kind == 'tcp' else socket.SOCK_DGRAM
+s = socket.socket(socket.AF_INET6, stype)
+s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+s.settimeout(0.8)
+try:
+    if kind == 'tcp':
+        s.connect((host, port))
+        peer = s.getpeername()
+        s.sendall(b'probe')
+        s.shutdown(socket.SHUT_WR)
+        data = s.recv(128)
+    else:
+        s.sendto(b'probe', (host, port))
+        data, peer = s.recvfrom(128)
+    print('OK|' + data.decode() + '|' + peer[0] + '|' + str(peer[1]))
+except OSError as exc:
+    print('ERR|' + str(exc.errno if exc.errno is not None else -1))
+";
+
+    let to: SocketAddr = to.parse().unwrap();
+    let out = Command::new("python3")
+        .args([
+            "-c",
+            SCRIPT,
+            kind,
+            &to.ip().to_string(),
+            &to.port().to_string(),
+        ])
+        .output()?;
+
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ));
+    }
+
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+
+    if let Some(code) = line.strip_prefix("ERR|") {
+        let raw = code.parse::<i32>().unwrap_or(-1);
+
+        return Err(io::Error::from_raw_os_error(raw));
+    }
+
+    let rest = line
+        .strip_prefix("OK|")
+        .ok_or_else(|| io::Error::other(line.clone()))?;
+    let mut parts = rest.splitn(3, '|');
+
+    let reply = parts.next().unwrap_or_default().to_owned();
+    let ip: IpAddr = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::other(line.clone()))?;
+    let port: u16 = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::other(line.clone()))?;
+
+    Ok((reply, SocketAddr::new(ip, port)))
+}
 
 fn probe_marked(kind: &str, to: &str, mark: u32) -> io::Result<(String, SocketAddr)> {
     const SCRIPT: &str = "\
@@ -1244,6 +1316,8 @@ fn vm_probe_child() {
         "udp" => probe_udp(&addr, None),
         "udp_conn" => probe_udp_connected(&addr),
         "tcp" => probe_tcp(&addr, None),
+        "mapped_udp" => probe_mapped_v6("udp", &addr),
+        "mapped_tcp" => probe_mapped_v6("tcp", &addr),
         "burst" => (0..10).try_fold(
             (String::new(), "0.0.0.0:0".parse::<SocketAddr>().unwrap()),
             |_, _| probe_udp(&addr, None),
@@ -1285,7 +1359,11 @@ fn per_app_ebpf_steering_and_zero_gap_in_vm() {
 
     call_helper_access(&helper, 1000, true).unwrap();
 
-    let _trap_stub = spawn_tagged_listeners(&[(STUB_DNS_V4, "stub")]);
+    let _trap_stub = spawn_tagged_listeners(&[
+        (STUB_DNS_V4, "stub"),
+        (LOOPBACK_DNS_V4, "loop4"),
+        (LOOPBACK_DNS_V6, "loop6"),
+    ]);
     let mut tagged_out = outside(&["leaks::what_tags_outside"])
         .stdout(Stdio::null())
         .spawn()
@@ -1400,6 +1478,34 @@ fn per_app_ebpf_steering_and_zero_gap_in_vm() {
             (format!("lan:{DIRECT_V4}"), STUB_DNS_V4.to_owned())
         );
         assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "udp", LOOPBACK_DNS_V4).unwrap(),
+            (format!("lan:{DIRECT_V4}"), LOOPBACK_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "udp", LOOPBACK_DNS_V6).unwrap(),
+            (format!("lan:{DIRECT_V6}"), LOOPBACK_DNS_V6.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "mapped_udp", MAPPED_STUB_DNS).unwrap(),
+            (format!("lan:{DIRECT_V4}"), MAPPED_STUB_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "mapped_tcp", MAPPED_STUB_DNS).unwrap(),
+            (format!("lan:{DIRECT_V4}"), MAPPED_STUB_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "mapped_udp", MAPPED_LOOPBACK_DNS).unwrap(),
+            (format!("lan:{DIRECT_V4}"), MAPPED_LOOPBACK_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "mapped_udp", MAPPED_TUN_DNS).unwrap(),
+            (format!("lan:{DIRECT_V4}"), MAPPED_TUN_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "mapped_tcp", MAPPED_TUN_DNS).unwrap(),
+            (format!("lan:{DIRECT_V4}"), MAPPED_TUN_DNS.to_owned())
+        );
+        assert_eq!(
             run_probe_in_cgroup(&direct_scope, "udp", TUN_DNS_V6).unwrap(),
             (format!("lan:{DIRECT_V6}"), TUN_DNS_V6.to_owned())
         );
@@ -1482,6 +1588,38 @@ fn per_app_ebpf_steering_and_zero_gap_in_vm() {
             (format!("tun:{TUNNEL_V4}"), STUB_DNS_V4.to_owned())
         );
         assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "udp", LOOPBACK_DNS_V4).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), LOOPBACK_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "tcp", LOOPBACK_DNS_V4).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), LOOPBACK_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "udp", LOOPBACK_DNS_V6).unwrap(),
+            (format!("tun:{TUNNEL_V6}"), LOOPBACK_DNS_V6.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "mapped_udp", MAPPED_STUB_DNS).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), MAPPED_STUB_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "mapped_tcp", MAPPED_STUB_DNS).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), MAPPED_STUB_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "mapped_udp", MAPPED_LOOPBACK_DNS).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), MAPPED_LOOPBACK_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "mapped_udp", MAPPED_LAN_DNS).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), MAPPED_LAN_DNS.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "mapped_tcp", MAPPED_LAN_DNS).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), MAPPED_LAN_DNS.to_owned())
+        );
+        assert_eq!(
             run_probe_in_cgroup(&tunnel_scope, "udp", LAN_DNS_V6).unwrap(),
             (format!("tun:{TUNNEL_V6}"), LAN_DNS_V6.to_owned())
         );
@@ -1534,8 +1672,37 @@ fn per_app_ebpf_steering_and_zero_gap_in_vm() {
             mode: SteerMode::Only,
             cgroup: tunnel_slice.clone(),
             mark: TUNNEL_APP_MARK,
-            target_v4: None,
+            target_v4: Some(Ipv4Addr::new(10, 8, 0, 1)),
             target_v6: None,
+            match_v4: Vec::new(),
+            match_v6: Vec::new(),
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", LOOPBACK_DNS_V6),
+        Err(format!("ERR:{}", Errno::PERM.raw_os_error()))
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", LOOPBACK_DNS_V4).unwrap(),
+        (format!("tun:{TUNNEL_V4}"), LOOPBACK_DNS_V4.to_owned())
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "mapped_udp", MAPPED_LOOPBACK_DNS).unwrap(),
+        (format!("tun:{TUNNEL_V4}"), MAPPED_LOOPBACK_DNS.to_owned())
+    );
+
+    call_helper_steer(
+        &helper,
+        1000,
+        TunnelAppsAction::Apply(TunnelAppsRule {
+            tunnel_uuid: uuid.clone(),
+            mode: SteerMode::Only,
+            cgroup: tunnel_slice.clone(),
+            mark: TUNNEL_APP_MARK,
+            target_v4: None,
+            target_v6: Some("fd08::1".parse::<Ipv6Addr>().unwrap()),
             match_v4: Vec::new(),
             match_v6: Vec::new(),
         }),
@@ -1545,6 +1712,159 @@ fn per_app_ebpf_steering_and_zero_gap_in_vm() {
     assert_eq!(
         run_probe_in_cgroup(&tunnel_scope, "udp", STUB_DNS_V4),
         Err(format!("ERR:{}", Errno::PERM.raw_os_error()))
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", LOOPBACK_DNS_V4),
+        Err(format!("ERR:{}", Errno::PERM.raw_os_error()))
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "mapped_udp", MAPPED_STUB_DNS),
+        Err(format!("ERR:{}", Errno::PERM.raw_os_error()))
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "mapped_tcp", MAPPED_LOOPBACK_DNS),
+        Err(format!("ERR:{}", Errno::PERM.raw_os_error()))
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", LOOPBACK_DNS_V6).unwrap(),
+        (format!("tun:{TUNNEL_V6}"), LOOPBACK_DNS_V6.to_owned())
+    );
+
+    let (sockets_checked, unmarked_sockets) = {
+        const LOOP_SCRIPT: &str = "\
+import select, socket, sys
+expected = int(sys.argv[1])
+sys.stdin.read(1)
+sys.stdout.write('READY\\n')
+sys.stdout.flush()
+total = 0
+unmarked = 0
+pairs = [
+    (socket.AF_INET, socket.SOCK_DGRAM),
+    (socket.AF_INET, socket.SOCK_STREAM),
+    (socket.AF_INET6, socket.SOCK_DGRAM),
+    (socket.AF_INET6, socket.SOCK_STREAM),
+]
+while True:
+    for fam, typ in pairs:
+        s = socket.socket(fam, typ)
+        mark = s.getsockopt(socket.SOL_SOCKET, 36)
+        s.close()
+        total += 1
+        if mark != expected:
+            unmarked += 1
+    if total % 64 == 0:
+        ready, _, _ = select.select([sys.stdin], [], [], 0)
+        if ready:
+            break
+print(f'LOOP:{total}:{unmarked}')
+";
+
+        let mut loop_child = Command::new("python3")
+            .args(["-u", "-c", LOOP_SCRIPT, &TUNNEL_APP_MARK.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+
+        fs::write(
+            nogap_scope.join("cgroup.procs"),
+            loop_child.id().to_string(),
+        )
+        .unwrap();
+
+        let mut loop_in = loop_child.stdin.take().unwrap();
+        let mut loop_out = std::io::BufReader::new(loop_child.stdout.take().unwrap());
+
+        loop_in.write_all(b"g").unwrap();
+        loop_in.flush().unwrap();
+
+        let mut ready_line = String::new();
+
+        std::io::BufRead::read_line(&mut loop_out, &mut ready_line).unwrap();
+
+        assert_eq!(ready_line.trim(), "READY");
+
+        let state_path = Path::new(TUNNEL_APPS_STATE_ROOT).join("1000/state");
+        let gen_before = fs::read_to_string(&state_path).unwrap();
+
+        for i in 0..100_u32 {
+            if i == 50 || i == 75 {
+                let _ = fs::remove_file(&state_path);
+            }
+
+            let target_v4 = if i % 2 == 0 {
+                Some(Ipv4Addr::new(10, 8, 0, 1))
+            } else {
+                Some(Ipv4Addr::new(10, 8, 0, 2))
+            };
+
+            call_helper_steer(
+                &helper,
+                1000,
+                TunnelAppsAction::Apply(TunnelAppsRule {
+                    tunnel_uuid: uuid.clone(),
+                    mode: SteerMode::Only,
+                    cgroup: tunnel_slice.clone(),
+                    mark: TUNNEL_APP_MARK,
+                    target_v4,
+                    target_v6: Some("fd08::1".parse::<Ipv6Addr>().unwrap()),
+                    match_v4: Vec::new(),
+                    match_v6: Vec::new(),
+                }),
+            )
+            .unwrap();
+
+            if i == 49 {
+                let gen_after_inplace = fs::read_to_string(&state_path).unwrap();
+
+                assert_eq!(gen_after_inplace, gen_before);
+            }
+        }
+
+        let gen_after_replace = fs::read_to_string(&state_path).unwrap();
+
+        assert_ne!(gen_after_replace, gen_before);
+
+        drop(loop_in);
+
+        let mut result_line = String::new();
+
+        std::io::BufRead::read_line(&mut loop_out, &mut result_line).unwrap();
+
+        assert!(loop_child.wait().unwrap().success());
+
+        let rest = result_line.trim().strip_prefix("LOOP:").unwrap();
+        let (total, unmarked) = rest.split_once(':').unwrap();
+
+        (
+            total.parse::<u64>().unwrap(),
+            unmarked.parse::<u64>().unwrap(),
+        )
+    };
+
+    assert!(sockets_checked > 500, "only checked {sockets_checked}");
+    assert_eq!(
+        unmarked_sockets, 0,
+        "found {unmarked_sockets} unmarked sockets out of {sockets_checked} during 100 rule updates"
+    );
+
+    println!(
+        "vm: zero-gap update check passed ({sockets_checked} sockets across 100 applies, 0 unmarked)"
+    );
+
+    call_helper_access(&helper, 1000, false).unwrap();
+
+    assert!(
+        !Path::new(TUNNEL_APPS_BPF_PIN_ROOT)
+            .join("uid-1000")
+            .exists()
+    );
+    assert!(
+        !Path::new(TUNNEL_APPS_STATE_ROOT)
+            .join("1000/state")
+            .exists()
     );
 
     close();

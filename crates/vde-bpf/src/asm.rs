@@ -90,6 +90,10 @@ impl Step {
         Self::of(0x57, to, 0, 0, number)
     }
 
+    pub const fn masks_reg(to: u8, from: u8) -> Self {
+        Self::of(0x5f, to, from, 0, 0)
+    }
+
     pub const fn reads_32_bits(to: u8, from: u8, offset: i16) -> Self {
         Self::of(0x61, to, from, offset, 0)
     }

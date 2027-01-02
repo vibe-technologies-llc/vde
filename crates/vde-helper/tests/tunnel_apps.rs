@@ -16,6 +16,8 @@ const WALLS: &str = "/usr/bin/bwrap";
 
 fn ask_access(
     etc_vde: &Path,
+    run_vde: &Path,
+    bpf_root: &Path,
     pkexec_uid: Option<&str>,
     allow: bool,
 ) -> Result<(), TunnelAppsTrouble> {
@@ -33,6 +35,12 @@ fn ask_access(
     .args(["--tmpfs", "/etc", "--dir", "/etc/vde"])
     .arg("--bind")
     .args([etc_vde, Path::new("/etc/vde")])
+    .args(["--tmpfs", "/run", "--dir", "/run/vde/tunnel-apps"])
+    .arg("--bind")
+    .args([run_vde, Path::new("/run/vde/tunnel-apps")])
+    .args(["--tmpfs", "/sys/fs", "--dir", "/sys/fs/bpf"])
+    .arg("--bind")
+    .args([bpf_root, Path::new("/sys/fs/bpf")])
     .args([env!("CARGO_BIN_EXE_vde-helper"), "tunnel-apps-access", "en"])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
@@ -65,6 +73,8 @@ fn ask_access(
 
 fn ask_steer(
     etc_vde: &Path,
+    run_vde: &Path,
+    bpf_root: &Path,
     cgroup_root: &Path,
     pkexec_uid: Option<&str>,
     request: &TunnelAppsRequest,
@@ -83,9 +93,21 @@ fn ask_steer(
     .args(["--tmpfs", "/etc", "--dir", "/etc/vde"])
     .arg("--bind")
     .args([etc_vde, Path::new("/etc/vde")])
-    .args(["--tmpfs", "/sys/fs", "--dir", "/sys/fs/cgroup"])
+    .args(["--tmpfs", "/run", "--dir", "/run/vde/tunnel-apps"])
+    .arg("--bind")
+    .args([run_vde, Path::new("/run/vde/tunnel-apps")])
+    .args([
+        "--tmpfs",
+        "/sys/fs",
+        "--dir",
+        "/sys/fs/cgroup",
+        "--dir",
+        "/sys/fs/bpf",
+    ])
     .arg("--bind")
     .args([cgroup_root, Path::new("/sys/fs/cgroup")])
+    .arg("--bind")
+    .args([bpf_root, Path::new("/sys/fs/bpf")])
     .args([env!("CARGO_BIN_EXE_vde-helper"), "tunnel-apps", "en"])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
@@ -139,12 +161,16 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     let base = PathBuf::from(format!("/tmp/vde-helper-ta-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let etc_vde = base.join("etc-vde");
+    let run_vde = base.join("run-vde");
+    let bpf_root = base.join("bpf");
     let cgroup = base.join("cgroup");
     let own = cgroup.join("user.slice/user-1000.slice");
     let app = own.join("user@1000.service/app.slice/app-vde_tunnel.slice");
     let other = cgroup.join("user.slice/user-1001.slice/user@1001.service/app.slice");
 
     fs::create_dir_all(&etc_vde).unwrap();
+    fs::create_dir_all(&run_vde).unwrap();
+    fs::create_dir_all(&bpf_root).unwrap();
     fs::create_dir_all(&app).unwrap();
     fs::create_dir_all(&other).unwrap();
     symlink(&other, own.join("sneaky")).unwrap();
@@ -155,33 +181,65 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     };
 
     assert_eq!(
-        ask_access(&etc_vde, None, true),
+        ask_access(&etc_vde, &run_vde, &bpf_root, None, true),
         Err(TunnelAppsTrouble::NobodyAsks)
     );
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
+            &cgroup,
+            Some("1000"),
+            &req(TunnelAppsAction::Apply(rule(
+                "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-vde_tunnel.slice"
+            )))
+        ),
+        Err(TunnelAppsTrouble::NotTurnedOn)
+    );
+
+    let fake_pin = bpf_root.join("vde/tunnel-apps/uid-1000/g-1");
+    let fake_state = run_vde.join("1000/state");
+
+    fs::create_dir_all(&fake_pin).unwrap();
+    fs::write(fake_pin.join("config"), b"x").unwrap();
+    fs::create_dir_all(fake_state.parent().unwrap()).unwrap();
+    fs::write(&fake_state, b"version=1\n").unwrap();
+
+    assert_eq!(
+        ask_steer(
+            &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Clear)
         ),
-        Err(TunnelAppsTrouble::NotTurnedOn)
+        Ok(TunnelAppsOutcome::Cleared)
     );
+    assert!(!fake_state.exists());
+    assert!(!bpf_root.join("vde/tunnel-apps/uid-1000").exists());
 
-    ask_access(&etc_vde, Some("1000"), true).unwrap();
+    ask_access(&etc_vde, &run_vde, &bpf_root, Some("1000"), true).unwrap();
 
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1001"),
-            &req(TunnelAppsAction::Clear)
+            &req(TunnelAppsAction::Apply(rule(
+                "/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice"
+            )))
         ),
         Err(TunnelAppsTrouble::NotTurnedOn)
     );
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &TunnelAppsRequest {
@@ -194,6 +252,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(rule(
@@ -205,6 +265,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(rule(
@@ -216,6 +278,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(rule(
@@ -227,6 +291,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(rule(
@@ -245,6 +311,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(too_many))
@@ -261,6 +329,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(too_many6))
@@ -271,6 +341,8 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
     assert_eq!(
         ask_steer(
             &etc_vde,
+            &run_vde,
+            &bpf_root,
             &cgroup,
             Some("1000"),
             &req(TunnelAppsAction::Apply(rule(
@@ -279,6 +351,17 @@ fn the_helper_refuses_strangers_escapes_symlinks_long_lists_and_unknown_versions
         ),
         Err(TunnelAppsTrouble::CgroupNotCgroup2)
     );
+
+    fs::create_dir_all(&fake_pin).unwrap();
+    fs::write(fake_pin.join("config"), b"x").unwrap();
+    fs::create_dir_all(fake_state.parent().unwrap()).unwrap();
+    fs::write(&fake_state, b"version=1\n").unwrap();
+
+    ask_access(&etc_vde, &run_vde, &bpf_root, Some("1000"), false).unwrap();
+
+    assert!(!fake_state.exists());
+    assert!(!bpf_root.join("vde/tunnel-apps/uid-1000").exists());
+    assert!(!etc_vde.join("tunnel-apps").exists());
 
     let _ = fs::remove_dir_all(&base);
 }

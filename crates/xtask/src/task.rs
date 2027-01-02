@@ -30,6 +30,7 @@ cargo xtask <task>
   drives-test what `vde-drives` and `vde-keeping` do to drives, done to made-up ones in a virtual
           machine
   traffic-test what `vde-traffic` counts, over a made-up network in a virtual machine
+  tunnel-apps-test per-app WireGuard steering and zero-gap eBPF updates in a virtual machine
   nfs-test what `vde-helper` mounts over NFS, against a loopback server in a virtual machine
   keys-test a security key made of software signs in and answers polkit in a virtual machine
   pack    every program built for good and put where a system wants it, below
@@ -57,6 +58,7 @@ pub enum Task {
     VmTry,
     DrivesTest,
     TrafficTest,
+    TunnelAppsTest,
     NfsTest,
     KeysTest,
     Pack,
@@ -229,7 +231,7 @@ impl Task {
             Self::Test => &[TEST],
             Self::Nested => &[BUILD_FOR_A_WINDOW],
             Self::Vm | Self::VmLogin | Self::VmTest | Self::VmTry | Self::KeysTest => &[BUILD],
-            Self::TrafficTest | Self::NfsTest => &[BUILD_THE_HELPER],
+            Self::TrafficTest | Self::TunnelAppsTest | Self::NfsTest => &[BUILD_THE_HELPER],
             Self::Pack => &[RELEASE],
 
             Self::DrivesTest
@@ -264,6 +266,7 @@ pub fn parsed(words: impl IntoIterator<Item = String>) -> Result<Asked> {
         "vm-try" => Task::VmTry,
         "drives-test" => Task::DrivesTest,
         "traffic-test" => Task::TrafficTest,
+        "tunnel-apps-test" => Task::TunnelAppsTest,
         "nfs-test" => Task::NfsTest,
         "keys-test" => Task::KeysTest,
         "pack" => Task::Pack,

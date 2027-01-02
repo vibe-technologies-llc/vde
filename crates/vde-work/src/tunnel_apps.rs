@@ -207,11 +207,21 @@ fn ask_tunnel_apps(
     }
 }
 
-pub fn serve_tunnel_apps_access(mut from: impl Read, mut into: impl Write) -> Result<()> {
+pub fn serve_tunnel_apps_access(
+    mut from: impl Read,
+    mut into: impl Write,
+    on_revoke: impl FnOnce(u32) -> std::result::Result<(), TunnelAppsTrouble>,
+) -> Result<()> {
     let is_allowed: bool = hear_up_to(&mut from, MOST_REQUEST_BYTES)?;
     let done = the_person_who_asks().and_then(|person| {
         is_noted_in(Path::new(ALLOWED_IN), person, is_allowed)
-            .map_err(|_| TunnelAppsTrouble::NotKept)
+            .map_err(|_| TunnelAppsTrouble::NotKept)?;
+
+        if !is_allowed {
+            on_revoke(person)?;
+        }
+
+        Ok(())
     });
 
     say(&mut into, &done)
@@ -242,7 +252,13 @@ pub fn serve_tunnel_apps_in(
 ) -> Result<()> {
     let request: TunnelAppsRequest = hear_up_to(from, MOST_REQUEST_BYTES)?;
     let done = the_person_who_asks().and_then(|person| {
-        if !is_allowed_in(allowed_file, person) {
+        if request.version != PROTOCOL_VERSION {
+            return Err(TunnelAppsTrouble::UnknownVersion(request.version));
+        }
+
+        if matches!(request.action, TunnelAppsAction::Apply(_))
+            && !is_allowed_in(allowed_file, person)
+        {
             return Err(TunnelAppsTrouble::NotTurnedOn);
         }
 
@@ -323,9 +339,53 @@ pub fn verify_cgroup_still_present(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateRecord {
+    pub inode: u64,
+    pub generation: String,
+}
+
+pub fn read_state_file(state_root: &Path, person: u32) -> Option<StateRecord> {
+    let raw = fs::read_to_string(state_file_path(state_root, person)).ok()?;
+    let mut version = None;
+    let mut inode = None;
+    let mut generation = None;
+
+    for line in raw.lines() {
+        let (key, value) = line.split_once('=')?;
+
+        match key {
+            "version" => version = value.parse::<u16>().ok(),
+            "inode" => inode = value.parse::<u64>().ok(),
+            "gen" => generation = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+
+    if version != Some(PROTOCOL_VERSION) {
+        return None;
+    }
+
+    let generation = generation?;
+
+    if generation.is_empty()
+        || !generation
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return None;
+    }
+
+    Some(StateRecord {
+        inode: inode?,
+        generation,
+    })
+}
+
 pub fn write_state_file(
     state_root: &Path,
     validated: &ValidatedRule,
+    generation: &str,
 ) -> std::result::Result<(), TunnelAppsTrouble> {
     const DIR_MODE: u32 = 0o755;
 
@@ -336,7 +396,7 @@ pub fn write_state_file(
     ensure_dir(parent, DIR_MODE).map_err(|_| TunnelAppsTrouble::StateNotWritten)?;
 
     let body = format!(
-        "version={PROTOCOL_VERSION}\ntunnel={}\nmode={}\ncgroup={}\ninode={}\nmark={}\n",
+        "version={PROTOCOL_VERSION}\ntunnel={}\nmode={}\ncgroup={}\ninode={}\nmark={}\ngen={generation}\n",
         validated.rule.tunnel_uuid,
         validated.rule.mode.as_str(),
         validated.rule.cgroup.display(),
@@ -816,12 +876,18 @@ mod tests {
             panic!("expected apply");
         };
 
-        write_state_file(&state_root, &validated).unwrap();
+        write_state_file(&state_root, &validated, "g-1").unwrap();
 
         let text = fs::read_to_string(state_file_path(&state_root, 1000)).unwrap();
 
         assert!(text.contains("mode=only\n"));
         assert!(text.contains(&format!("inode={}\n", validated.cgroup_ino)));
+        assert!(text.contains("gen=g-1\n"));
+
+        let parsed = super::read_state_file(&state_root, 1000).unwrap();
+
+        assert_eq!(parsed.inode, validated.cgroup_ino);
+        assert_eq!(parsed.generation, "g-1");
 
         remove_state_file(&state_root, 1000).unwrap();
 

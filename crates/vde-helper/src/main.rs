@@ -32,7 +32,7 @@ fn main() -> ExitCode {
         "network" => network::told(),
         "network-access" => vde_work::serve_traffic_access(io::stdin(), io::stdout()),
         "tunnel-apps" => tunnel_apps::steered(),
-        "tunnel-apps-access" => vde_work::serve_tunnel_apps_access(io::stdin(), io::stdout()),
+        "tunnel-apps-access" => tunnel_apps::access(),
 
         "login" => {
             return vde_core::outcome("vde-helper", login::by_itself(env::args().nth(2)));

@@ -137,7 +137,7 @@ pub fn tests_of(package: &'static str, feature: &str) -> Result<PathBuf> {
     built(package, &["--lib", "--features", feature])
 }
 
-fn built(package: &'static str, tests: &[&str]) -> Result<PathBuf> {
+pub fn built(package: &'static str, tests: &[&str]) -> Result<PathBuf> {
     let built = Command::new("cargo")
         .args(["test", "-p", package, "--no-run"])
         .args(tests)
