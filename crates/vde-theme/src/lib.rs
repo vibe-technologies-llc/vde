@@ -18,5 +18,5 @@ pub use crate::{
     rings::blended,
     satin::{Finish, Gloss},
     theme::{Appearance, Theme},
-    wear::{TINTED, Wear, contrast, luminance, mixed},
+    wear::{TINTED, Wear, contrast, legible, luminance, mixed},
 };

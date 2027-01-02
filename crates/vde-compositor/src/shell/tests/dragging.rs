@@ -479,6 +479,13 @@ fn a_torn_off_tab_dropped_into_another_windows_tabs_is_not_moved() {
     desk.talk(&mut takes);
 
     assert_eq!(of_size(&desk, 300, 200), before);
+
+    let front = desk.shell.desktop.lowest_first().last().unwrap();
+
+    assert_eq!(
+        (front.floating.size.width, front.floating.size.height - bar),
+        (300, 200)
+    );
 }
 
 #[test]

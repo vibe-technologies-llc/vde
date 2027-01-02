@@ -4,6 +4,8 @@
 @define-color theme_base_color @vde_ground;
 @define-color theme_selected_bg_color @vde_accent;
 @define-color theme_selected_fg_color @vde_on_accent;
+@define-color accent_bg_color @vde_deep_accent;
+@define-color accent_fg_color @vde_on_deep_accent;
 @define-color insensitive_bg_color @vde_bar;
 @define-color insensitive_fg_color @vde_off;
 @define-color insensitive_base_color @vde_ground;

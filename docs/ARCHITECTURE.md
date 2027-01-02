@@ -809,7 +809,8 @@ this computer at either end spins or says nothing of itself they go one after th
 **A tab that is pulled off its window is dragged like anything else**, with a drag object of `xdg-toplevel-drag` beside it. Where
 the button is let go over nothing the compositor says that a drop was performed before it cancels, so that Esc is told apart from
 it; a window that is attached only then opens where the pointer was. A window that is carried is put back by Esc, and is seen
-through while another window takes what it holds. A window that anything is dragged over for 0.7 s comes to the front.
+through while another window takes what it holds. A window that anything is dragged over for 0.7 s comes to the front. So does the one it is dropped into, with the keys;
+the window that was carried lies above that one as long as it is there.
 
 **The windows of a program with tabs are one process** (`house.rs` of `vde-toolkit`), each on a thread with a loop of its own. A
 tab that goes to another window, or to one of its own, is handed over as a value in memory (`Parcel`). The drag carries only a
