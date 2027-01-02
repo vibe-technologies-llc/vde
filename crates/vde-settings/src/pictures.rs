@@ -44,7 +44,15 @@ use crate::{
     pages::{
         appearance::Part,
         connections::Heard,
-        fingers, key_care,
+        fingers,
+        gamepad::{
+            Asked as AskedOfGamepad, Depth as GamepadDepth, StickTab as GamepadStickTab,
+            stage::{
+                Stage as GamepadStage, Window as GamepadWindow, axis_events as pad_axis_events,
+                key_event as pad_key_event, nintendo_pad, other_pad, playstation_pad, xbox_pad,
+            },
+        },
+        key_care,
         networks::{
             self, Networks, VpnFile, VpnLine, openvpn as openvpn_page,
             tunnel::{self, Changing},
@@ -799,6 +807,14 @@ impl App for Drawing {
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         self.0.update(message, desk);
+    }
+
+    fn comes_into_sight(&mut self, is_in_sight: bool, desk: &mut Desk<Message>) {
+        self.0.comes_into_sight(is_in_sight, desk);
+    }
+
+    fn asked_to_close(&mut self, desk: &mut Desk<Message>) {
+        self.0.asked_to_close(desk);
     }
 
     fn hears(
@@ -2993,4 +3009,239 @@ fn the_page_of_phones_is_drawn_in_the_light() {
 #[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_page_of_phones_is_drawn_with_large_text() {
     the_phones_are_drawn("large", Appearance::Dark, 1.5);
+}
+
+fn the_gamepad_is_drawn(
+    look: &str,
+    appearance: Appearance,
+    text: f64,
+    (wide, tall): (u32, u32),
+    only: Option<&[&str]>,
+) {
+    use evdev::{AbsoluteAxisCode, KeyCode};
+    use vde_config::{Gamepad, GamepadButton, StickSettings, TriggerSettings};
+    use vde_pads::Access;
+
+    let out_dir = std::env::var("VDE_GAMEPAD_PICTURES_DIR").unwrap_or_else(|_| INTO.to_owned());
+
+    fs::create_dir_all(&out_dir).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let mut settings = Settings {
+        appearance,
+        ..Settings::default()
+    };
+
+    settings.text.size = text;
+
+    let xbox = xbox_pad("xb-pic", "Wireless Controller");
+    let ps = playstation_pad("ps-pic", "DualSense Wireless Controller");
+    let nintendo = nintendo_pad("nin-pic", "Pro Controller");
+    let other = other_pad("oth-pic", "USB Gamepad");
+    let mut denied = xbox_pad("xb-denied", "Locked Controller");
+
+    denied.access = Access::PermissionDenied;
+
+    let mut tuned_settings = settings.clone();
+
+    tuned_settings.gamepads.insert(
+        xbox.id.as_str().to_owned(),
+        Gamepad {
+            left_stick: StickSettings {
+                inner_dead_zone: 0.12,
+                outer_dead_zone: 0.05,
+                ..StickSettings::default()
+            },
+            right_stick: StickSettings {
+                inner_dead_zone: 0.10,
+                ..StickSettings::default()
+            },
+            left_trigger: TriggerSettings {
+                inner_dead_zone: 0.10,
+                outer_dead_zone: 0.05,
+                ..TriggerSettings::default()
+            },
+            buttons: [(GamepadButton::RightStick, GamepadButton::South)]
+                .into_iter()
+                .collect(),
+            ..Gamepad::default()
+        },
+    );
+
+    let scenes = [
+        "rest-xbox",
+        "active-xbox",
+        "two-playstation",
+        "nintendo",
+        "other",
+        "empty",
+        "denied",
+        "sticks",
+        "triggers",
+        "calibrate",
+        "buttons",
+    ];
+
+    for scene in scenes {
+        if let Some(allowed) = only
+            && !allowed.contains(&scene)
+        {
+            continue;
+        }
+
+        let (pads, cfg) = match scene {
+            "empty" => (Vec::new(), &settings),
+            "denied" => (vec![denied.clone()], &settings),
+            "two-playstation" => (vec![xbox.clone(), ps.clone()], &settings),
+            "nintendo" => (vec![nintendo.clone()], &settings),
+            "other" => (vec![other.clone()], &settings),
+            _ => (vec![xbox.clone()], &tuned_settings),
+        };
+
+        let stage = GamepadStage::with(pads);
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, cfg);
+
+        let mut window = GamepadWindow::sized(stage.door(), cfg, measure, (wide, tall));
+
+        if scene == "empty" {
+            window.until("empty", |page| page.pads.is_empty());
+        } else if scene == "denied" {
+            window.until("denied", |page| !page.pads.is_empty());
+        } else {
+            window.until("opened", |page| page.is_open());
+        }
+
+        match scene {
+            "active-xbox" => {
+                let ctrl = stage.control(&xbox.id).unwrap();
+
+                ctrl.push(pad_key_event(KeyCode::BTN_SOUTH, true));
+                ctrl.push(pad_key_event(KeyCode::BTN_TR, true));
+                ctrl.push(pad_axis_events(&[
+                    (AbsoluteAxisCode::ABS_X, 15000),
+                    (AbsoluteAxisCode::ABS_Y, 12000),
+                    (AbsoluteAxisCode::ABS_RX, -11000),
+                    (AbsoluteAxisCode::ABS_RY, -9000),
+                    (AbsoluteAxisCode::ABS_Z, 145),
+                    (AbsoluteAxisCode::ABS_RZ, 42),
+                ]));
+                window.until("active", |page| {
+                    page.state.buttons.contains(&GamepadButton::South)
+                        && page.state.buttons.contains(&GamepadButton::RightBumper)
+                        && page.state.left_trigger.raw > 0.5
+                });
+            }
+
+            "two-playstation" => {
+                window.says(AskedOfGamepad::Select(ps.connection_key.clone()));
+                window.until("ps opened", |page| {
+                    page.is_open() && page.selected_pad().is_some_and(|pad| pad.id == ps.id)
+                });
+            }
+
+            "sticks" => {
+                window.says(AskedOfGamepad::Open(GamepadDepth::Sticks));
+
+                let ctrl = stage.control(&xbox.id).unwrap();
+
+                for (x, y) in [
+                    (4000, 1000),
+                    (12000, -6000),
+                    (20000, -14000),
+                    (22000, -16000),
+                    (19500, -14500),
+                ] {
+                    ctrl.push(pad_axis_events(&[
+                        (AbsoluteAxisCode::ABS_X, x),
+                        (AbsoluteAxisCode::ABS_Y, y),
+                    ]));
+                    window.until("step", |page| page.state.left_stick.raw_x == x);
+                }
+            }
+
+            "triggers" => {
+                window.says(AskedOfGamepad::Open(GamepadDepth::Sticks));
+                window.says(AskedOfGamepad::StickTab(GamepadStickTab::Triggers));
+
+                let ctrl = stage.control(&xbox.id).unwrap();
+
+                ctrl.push(pad_axis_events(&[
+                    (AbsoluteAxisCode::ABS_Z, 165),
+                    (AbsoluteAxisCode::ABS_RZ, 85),
+                ]));
+                window.until("triggers", |page| page.state.left_trigger.raw > 0.6);
+            }
+
+            "calibrate" => {
+                window.says(AskedOfGamepad::Open(GamepadDepth::Sticks));
+                window.says(AskedOfGamepad::StartCalibration);
+                window.says(AskedOfGamepad::AdvanceCalibration);
+            }
+
+            "buttons" => {
+                window.says(AskedOfGamepad::Open(GamepadDepth::Buttons));
+                window.says(AskedOfGamepad::StartListen(GamepadButton::LeftBumper));
+            }
+
+            _ => {}
+        }
+
+        window.shown.waits(Duration::from_secs(1));
+
+        let pixels = window.shown.pictured(&renderer).unwrap();
+        let path = Path::new(&out_dir).join(format!("{look}-gamepad-{scene}.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_gamepad_is_drawn_in_the_dark() {
+    the_gamepad_is_drawn("dark", Appearance::Dark, 1.0, (1060, 820), None);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_gamepad_is_drawn_in_the_light() {
+    the_gamepad_is_drawn(
+        "light",
+        Appearance::Light,
+        1.0,
+        (1060, 820),
+        Some(&[
+            "rest-xbox",
+            "active-xbox",
+            "two-playstation",
+            "sticks",
+            "buttons",
+            "empty",
+            "denied",
+        ]),
+    );
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_gamepad_is_drawn_narrow_and_large() {
+    the_gamepad_is_drawn(
+        "narrow",
+        Appearance::Dark,
+        1.0,
+        (680, 920),
+        Some(&[
+            "active-xbox",
+            "two-playstation",
+            "sticks",
+            "buttons",
+            "empty",
+        ]),
+    );
+    the_gamepad_is_drawn(
+        "large",
+        Appearance::Dark,
+        1.5,
+        (1060, 1120),
+        Some(&["active-xbox", "sticks", "buttons", "empty"]),
+    );
 }

@@ -64,6 +64,7 @@ use crate::{
         defaults::{self, Defaults},
         depth_of,
         fingers::{self, Fingers},
+        gamepad::{self, GamepadPage},
         head_of, icon_of, key_care, keyboard,
         networks::{self, Networks},
         panel::{self, Remembered},
@@ -117,6 +118,7 @@ pub struct SettingsApp {
     security_keys: security_keys::Keys,
     key_care: key_care::Care,
     system_security: SystemSecurity,
+    gamepad: GamepadPage,
     printers: Printers,
     phones: Phones,
     mice: pointing::Mice,
@@ -210,6 +212,7 @@ pub enum Message {
     SecurityKeys(security_keys::Asked),
     KeyCare(key_care::Asked),
     SystemSecurity(system_security::Asked),
+    Gamepad(gamepad::Asked),
     Printers(printers::Asked),
     Phones(phones::Asked),
     Mice(pointing::Asked),
@@ -258,6 +261,7 @@ impl SettingsApp {
         let folders = self.settings.folders();
 
         change.make(&mut self.settings);
+        self.gamepad.sync_settings(&self.settings);
         self.screens.mind(&self.settings);
         self.look_at_the_folders(folders.as_deref(), desk);
 
@@ -328,6 +332,7 @@ impl SettingsApp {
         }
 
         self.settings = settings.clone();
+        self.gamepad.sync_settings(&self.settings);
         self.window_rules.reapply(&mut self.settings);
         self.window_rules.follow(&self.settings.rules);
         self.screens.mind(&self.settings);
@@ -473,6 +478,7 @@ impl SettingsApp {
         self.security_keys.leave();
         self.key_care.leave();
         self.networks.leave();
+        self.gamepad.leave();
         self.printers.leave();
         self.phones.leave(desk);
 
@@ -515,6 +521,13 @@ impl SettingsApp {
         self.look_at_the_printers(&desk.post());
         self.look_at_the_phones(&desk.post());
         self.look_at_the_mice(&desk.post());
+        self.look_at_the_gamepads(&desk.post());
+    }
+
+    fn look_at_the_gamepads(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Gamepad && !self.is_out_of_sight;
+
+        self.gamepad.turn_to(is_in_sight, &self.settings, post);
     }
 
     fn look_at_the_printers(&mut self, post: &Post<Message>) {
@@ -570,6 +583,7 @@ impl SettingsApp {
             Page::Network | Page::Vpn => self.networks.goes_back(self.connections.air()),
             Page::Sound => self.quality.goes_back(),
             Page::Security => self.key_care.goes_back(),
+            Page::Gamepad => self.gamepad.goes_back(),
             Page::Printers => self.printers.goes_back(),
             Page::Phones => self.phones.goes_back(),
             _ => None,
@@ -967,6 +981,25 @@ impl App for SettingsApp {
             return self.window_rules_hear(event, desk);
         }
 
+        if self.page == Page::Gamepad {
+            if self.gamepad.is_listening() {
+                if event.key == Key::Escape {
+                    self.update(Message::Gamepad(gamepad::Asked::CancelListen), desk);
+                    return Heeded::Anew;
+                }
+
+                if event.key == Key::Backspace {
+                    self.update(Message::Gamepad(gamepad::Asked::ClearListening), desk);
+                    return Heeded::Anew;
+                }
+            }
+
+            if self.gamepad.is_calibrating() && event.key == Key::Escape {
+                self.update(Message::Gamepad(gamepad::Asked::CancelCalibration), desk);
+                return Heeded::Anew;
+            }
+        }
+
         if event.key == Key::Escape
             && let Some(back) = self.goes_back()
         {
@@ -979,14 +1012,24 @@ impl App for SettingsApp {
             Key::PageDown => 1,
             _ => return Heeded::Not,
         };
-        let is_in_parts = self.page == Page::Appearance;
 
-        if !is_in_parts || event.modifiers.without_locks() != Modifiers::CONTROL {
+        if event.modifiers.without_locks() != Modifiers::CONTROL {
             return Heeded::Not;
         }
 
-        self.turn_the_part(self.part.beside(by));
-        Heeded::Anew
+        if self.page == Page::Appearance {
+            self.turn_the_part(self.part.beside(by));
+            return Heeded::Anew;
+        }
+
+        if self.page == Page::Gamepad && self.gamepad.is_on_sticks() {
+            let next = self.gamepad.stick_tab.beside(by);
+
+            self.update(Message::Gamepad(gamepad::Asked::StickTab(next)), desk);
+            return Heeded::Anew;
+        }
+
+        Heeded::Not
     }
 
     fn appearance(&self) -> Option<Appearance> {
@@ -1049,6 +1092,7 @@ impl App for SettingsApp {
         self.look_at_the_printers(&desk.post());
         self.look_at_the_phones(&desk.post());
         self.look_at_the_mice(&desk.post());
+        self.look_at_the_gamepads(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1062,6 +1106,7 @@ impl App for SettingsApp {
 
     fn asked_to_close(&mut self, desk: &mut Desk<Message>) {
         self.commit_the_rule(desk);
+        self.gamepad.leave();
         desk.close();
     }
 
@@ -1423,6 +1468,12 @@ impl App for SettingsApp {
                 self.system_security.take(asked, self.can_hibernate, desk)
             }
 
+            Message::Gamepad(asked) => {
+                if let Some(change) = self.gamepad.take(asked, &self.settings, desk) {
+                    self.change(&change, desk);
+                }
+            }
+
             Message::Printers(asked) => self.printers.take(asked, desk),
             Message::Phones(asked) => self.phones.take(asked, desk),
 
@@ -1678,6 +1729,7 @@ fn done() -> Result<()> {
         security_keys: security_keys::Keys::of_the_machine(),
         key_care: key_care::Care::of_the_machine(),
         system_security: SystemSecurity::of_the_machine(),
+        gamepad: GamepadPage::of_this_computer(),
         printers: Printers::of_this_computer(),
         phones: Phones::of_this_computer(),
         mice: pointing::Mice::of_this_computer(),

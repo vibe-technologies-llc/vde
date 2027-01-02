@@ -19,6 +19,7 @@ vde-core.workspace = true
 vde-dates.workspace = true
 vde-edid.workspace = true
 vde-input.workspace = true
+vde-pads.workspace = true
 vde-password.workspace = true
 vde-phones-client.workspace = true
 vde-picture.workspace = true
@@ -33,6 +34,7 @@ vde-work.workspace = true
 yescrypt.workspace = true
 
 [dev-dependencies]
+evdev.workspace = true
 rustix.workspace = true
 vde-printing = { workspace = true, features = ["stand-in"] }
 vde-status = { workspace = true, features = ["stand-in"] }

@@ -5088,6 +5088,7 @@ dependencies = [
 name = "vde-settings"
 version = "0.1.0"
 dependencies = [
+ "evdev",
  "getrandom 0.4.4",
  "jiff",
  "parking_lot 0.13.0",
@@ -5103,6 +5104,7 @@ dependencies = [
  "vde-dates",
  "vde-edid",
  "vde-input",
+ "vde-pads",
  "vde-password",
  "vde-phones-client",
  "vde-picture",

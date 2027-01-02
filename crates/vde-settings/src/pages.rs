@@ -8,6 +8,7 @@ pub mod date_and_time;
 pub mod defaults;
 mod ease;
 pub mod fingers;
+pub mod gamepad;
 mod glass;
 pub mod key_care;
 pub mod keyboard;
@@ -57,6 +58,7 @@ pub const fn icon_of(page: Page) -> Icon {
         Page::Sound => Icon::Loud,
         Page::Keyboard => Icon::Keys,
         Page::Pointing => Icon::Mouse,
+        Page::Gamepad => Icon::Games,
         Page::Printers => Icon::Printer,
         Page::Bluetooth => Icon::Bluetooth,
         Page::Phones => Icon::Phone,
@@ -105,6 +107,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
 
         Page::Keyboard => keyboard::fill(&mut sheet, app),
         Page::Pointing => pointing::fill(&mut sheet, app),
+        Page::Gamepad => gamepad::fill(&mut sheet, &app.gamepad, &app.settings, app.is_narrow()),
         Page::Printers => printers::fill(&mut sheet, &app.printers, app.is_narrow()),
         Page::Phones => phones::fill(&mut sheet, &app.phones, app.is_narrow()),
 
@@ -165,6 +168,7 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
         Page::Network | Page::Vpn => Some(app.networks.depth()),
         Page::Sound => Some(app.quality.depth()),
         Page::Security => app.key_care.depth(),
+        Page::Gamepad => Some(app.gamepad.depth()),
         Page::Printers => Some(app.printers.depth()),
         Page::Phones => Some(app.phones.depth()),
         _ => None,
@@ -180,6 +184,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         Page::Network | Page::Vpn => networks::head(&app.networks),
         Page::Sound => app.quality.is_deeper().then(sound_quality::head),
         Page::Security => app.key_care.is_deeper().then(key_care::head),
+        Page::Gamepad => gamepad::head(&app.gamepad, &app.settings),
         Page::Printers => printers::head(&app.printers),
         Page::Phones => phones::head(&app.phones),
         _ => None,
