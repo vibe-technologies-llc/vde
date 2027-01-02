@@ -227,34 +227,43 @@ impl Chrome {
         const WIDEST_RAIL: f32 = 100.0;
         const MIDDLE_OF_ITS_ICONS: f32 = 30.0;
         const ITS_NAMES: f32 = 49.0;
+        const ITS_HEADINGS: f32 = 21.0;
         const NAME_OF_THE_PAGE: f32 = 16.0;
         const ABOVE_ITS_ROWS: f32 = 10.0;
 
         let begins_beside_it = self.tabs.is_empty() || self.strip.x >= ends - measure.of(2.0);
         let is_a_rail = ends < measure.of(WIDEST_RAIL);
-        let Some((_, icon)) = self
+        let icon = self
             .parts
             .iter_mut()
             .find(|(part, _)| *part == Part::Icon)
-            .filter(|_| begins_beside_it)
-        else {
+            .map(|(_, icon)| icon);
+
+        if !begins_beside_it || icon.is_none() && is_a_rail {
             return self;
-        };
+        }
 
-        let (middle, name) = if is_a_rail {
-            (ends / 2.0, ends + measure.of(NAME_OF_THE_PAGE))
-        } else {
-            (measure.of(MIDDLE_OF_ITS_ICONS), measure.of(ITS_NAMES))
+        let name = match icon {
+            _ if is_a_rail => ends + measure.of(NAME_OF_THE_PAGE),
+            Some(_) => measure.of(ITS_NAMES),
+            None => measure.of(ITS_HEADINGS),
         };
-
         let lower = if is_a_rail {
             0.0
         } else {
             (measure.of(ABOVE_ITS_ROWS) / 2.0).round()
         };
 
-        icon.x = (middle - icon.width / 2.0).round();
-        icon.y += lower;
+        if let Some(icon) = icon {
+            let middle = if is_a_rail {
+                ends / 2.0
+            } else {
+                measure.of(MIDDLE_OF_ITS_ICONS)
+            };
+
+            icon.x = (middle - icon.width / 2.0).round();
+            icon.y += lower;
+        }
 
         if self.tabs.is_empty() {
             let right = self.strip.right();
@@ -1974,6 +1983,20 @@ mod tests {
         assert_eq!(tabbed.room_of_the_name().unwrap().x, 49.0);
         assert_eq!(middle(&over(SIDE)), 30.0);
         assert_eq!(over(SIDE).strip_of_the_title().x, 49.0);
+        assert_eq!(
+            Chrome::titled(
+                WINDOW,
+                &measure(),
+                ChromeLook {
+                    has_an_icon: false,
+                    ..OF_A_PROGRAM
+                },
+            )
+            .over_a_side(SIDE, &measure())
+            .strip_of_the_title()
+            .x,
+            21.0
+        );
         assert_eq!(middle(&over(RAIL)), RAIL / 2.0);
         assert!(over(RAIL).strip_of_the_title().x > RAIL);
         assert_eq!(
