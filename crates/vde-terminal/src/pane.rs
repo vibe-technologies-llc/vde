@@ -1024,7 +1024,7 @@ fn started(
 
         Err(error) => {
             let why = std::error::Error::source(&error)
-                .map_or_else(|| error.to_string(), ToString::to_string);
+                .map_or_else(|| error.to_string(), vde_words::reason);
 
             State::Failed(match start.command.first() {
                 Some(command) => words::program_did_not_start(command.display().to_string(), why),

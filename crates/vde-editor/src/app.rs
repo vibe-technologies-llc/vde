@@ -1810,7 +1810,7 @@ impl Editor {
                 self.is_choosing = false;
                 self.being_named = None;
                 self.is_leaving = false;
-                desk.say(words::no_file_chosen(error));
+                desk.say(words::no_file_chosen(vde_words::reason(&error)));
             }
 
             Message::New => {

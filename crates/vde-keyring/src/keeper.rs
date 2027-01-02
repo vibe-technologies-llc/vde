@@ -451,7 +451,7 @@ impl Hands {
 
     fn saves_a_copy(&mut self, to: &Path, password: &Secret) -> Result<(), NotSaved> {
         let not_made = |error: vde_vault::Error| NotSaved::KeyNotMade {
-            why: error.to_string(),
+            why: vde_words::reason(&error),
         };
         let recipe = Recipe::fresh().map_err(not_made)?;
 
@@ -463,7 +463,7 @@ impl Hands {
         };
 
         written_for_the_person_alone(to, copy.reveal()).map_err(|error| NotSaved::NotWritten {
-            why: error.to_string(),
+            why: vde_words::reason(&error),
         })
     }
 
@@ -527,7 +527,7 @@ impl Hands {
             return Ok(0);
         };
         let (copy, key) = sealed(found).map_err(|error| NotBroughtOver::NotSealed {
-            why: error.to_string(),
+            why: vde_words::reason(&error),
         })?;
 
         match self.asks(&Request::BringsBack { copy, key }) {
@@ -582,13 +582,13 @@ fn key_made(recipe: &Recipe, password: &Secret) -> Result<Key, NotBroughtBack> {
     recipe
         .makes(password)
         .map_err(|error| NotBroughtBack::KeyNotMade {
-            why: error.to_string(),
+            why: vde_words::reason(&error),
         })
 }
 
 fn copy_with_its_key(from: &Path, password: &Secret) -> Result<(Bytes, Key), NotBroughtBack> {
     let copy = read_whole(from).map_err(|error| NotBroughtBack::NotRead {
-        why: error.to_string(),
+        why: vde_words::reason(&error),
     })?;
     let closed = Closed::understood(copy.reveal()).map_err(|_| NotBroughtBack::NotACopy)?;
     let recipe = closed

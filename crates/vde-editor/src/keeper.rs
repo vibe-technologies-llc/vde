@@ -59,7 +59,7 @@ impl Keeper {
                             remembered.remember(&path, language);
 
                             if let Err(error) = remembered.save_to(place) {
-                                failed(words::language_not_kept(error));
+                                failed(words::language_not_kept(vde_words::reason(&error)));
                             }
                         }
 
@@ -72,7 +72,7 @@ impl Keeper {
                             recent.add(&path, at);
 
                             if let Err(error) = recent.save_to(place) {
-                                failed(words::recent_not_kept(error));
+                                failed(words::recent_not_kept(vde_words::reason(&error)));
                             }
                         }
                     }
@@ -90,7 +90,7 @@ impl Keeper {
                 });
 
                 if let Some(Err(error)) = kept {
-                    failed(words::this_not_kept(error));
+                    failed(words::this_not_kept(vde_words::reason(&error)));
                 }
             }
         });

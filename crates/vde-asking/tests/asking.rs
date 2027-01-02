@@ -253,7 +253,7 @@ fn a_key_never_goes_along_to_another_server() {
     }
 
     for asked in other.asked() {
-        assert!(!format!("{asked:?}").contains("47"), "{asked:?}");
+        assert!(!format!("{asked:?}").contains("tern"), "{asked:?}");
     }
 
     let told = format!("{place}?key=tern%2047%2F11");

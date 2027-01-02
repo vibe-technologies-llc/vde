@@ -44,11 +44,11 @@ pub enum Unkept {
     AsRoot,
     #[error("{}", words::folder_not_yours(folder.display()))]
     NotOurs { folder: PathBuf },
-    #[error("{}", words::folder_not_made(folder.display(), source))]
+    #[error("{}", words::folder_not_made(folder.display(), vde_words::reason(source)))]
     Folder { folder: PathBuf, source: io::Error },
-    #[error("{}", words::not_written_to(file.display(), source))]
+    #[error("{}", words::not_written_to(file.display(), vde_words::reason(source)))]
     Write { file: PathBuf, source: io::Error },
-    #[error("{}", words::not_read_from(file.display(), source))]
+    #[error("{}", words::not_read_from(file.display(), vde_words::reason(source)))]
     Read { file: PathBuf, source: io::Error },
     #[error("{}", words::kept_is_damaged(file.display()))]
     Damaged { file: PathBuf },

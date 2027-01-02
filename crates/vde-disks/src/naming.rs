@@ -386,8 +386,14 @@ pub fn told_of_an_error(error: &Error) -> String {
         Error::CannotBeSplit { path } => words::error_cannot_be_split(file_called(path)),
         Error::Gone { .. } => words::error_gone().to_owned(),
         Error::Differs { .. } => words::error_differs().to_owned(),
-        Error::Image(error) => words::error_image(error.to_string()),
-        Error::Read { path, source } => words::error_read(path.display(), source.to_string()),
-        Error::Write { path, source } => words::error_write(path.display(), source.to_string()),
+        Error::Image(error) => words::error_image(vde_words::reason(error)),
+
+        Error::Read { path, source } => {
+            words::error_read(path.display(), vde_words::reason(source))
+        }
+
+        Error::Write { path, source } => {
+            words::error_write(path.display(), vde_words::reason(source))
+        }
     }
 }

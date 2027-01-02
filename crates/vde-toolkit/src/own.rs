@@ -520,7 +520,7 @@ fn kept_by<M: From<OwnAsked> + Send + 'static>(post: Post<M>) -> Resting<Change>
         });
 
         if let Err(error) = kept {
-            post.send(OwnAsked::NotKept(words::not_saved(error.to_string())).into());
+            post.send(OwnAsked::NotKept(words::not_saved(vde_words::reason(&error))).into());
         }
 
         post.send(OwnAsked::Kept(all.len()).into());

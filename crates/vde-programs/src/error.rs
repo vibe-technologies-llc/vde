@@ -12,7 +12,7 @@ pub enum Error {
     NoTerminal { name: String },
     #[error("{}", words::no_terminal_found())]
     NoTerminalFound,
-    #[error("{}", words::not_started(name, source))]
+    #[error("{}", words::not_started(name, vde_words::reason(source)))]
     NotStarted {
         name: String,
         #[source]
@@ -30,7 +30,7 @@ pub enum Error {
     NotAnAppId { id: String },
     #[error("{id} is to begin with no command or one too long")]
     NotACommand { id: String },
-    #[error("{}", words::not_written(path.display(), source))]
+    #[error("{}", words::not_written(path.display(), vde_words::reason(source)))]
     NotKept {
         path: PathBuf,
         #[source]

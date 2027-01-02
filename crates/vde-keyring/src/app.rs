@@ -573,7 +573,7 @@ impl Keyring {
                 },
                 Ok(None) => return,
                 Err(error) => Answer::NoChooser {
-                    why: error.to_string(),
+                    why: vde_words::reason(&error),
                 },
             };
 

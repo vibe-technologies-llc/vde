@@ -97,7 +97,7 @@ impl Foreign {
 impl Unread {
     pub fn told(&self) -> String {
         match std::error::Error::source(self) {
-            Some(source) => format!("{self}: {source}"),
+            Some(source) => format!("{self}: {}", vde_words::reason(source)),
             None => self.to_string(),
         }
     }
