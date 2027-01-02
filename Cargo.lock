@@ -4340,6 +4340,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-sky"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "jiff",
+ "parking_lot 0.13.0",
+ "postcard",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.30",
+ "vde-fetching",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
 name = "vde-space"
 version = "0.1.0"
 dependencies = [

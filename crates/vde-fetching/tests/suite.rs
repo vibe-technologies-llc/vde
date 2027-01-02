@@ -1,3 +1,4 @@
+mod asking;
 mod hostile;
 mod loading;
 mod resuming;

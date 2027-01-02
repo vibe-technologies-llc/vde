@@ -24,7 +24,16 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "sky"
+path = "fuzz_targets/sky.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
+jiff = { version = "1.2.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libfuzzer-sys = "0.4.13"
+vde-sky = { version = "0.1.0", path = "../crates/vde-sky" }
 vde-vt-pictures = { version = "0.1.0", path = "../crates/vde-vt-pictures" }
 vde-vt = { version = "0.1.0", path = "../crates/vde-vt" }

@@ -1690,6 +1690,9 @@ vde-sqlite            SQLite databases of other programs read, never written: a 
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-seeing            how far a coded film looks from its original, by XPSNR; no window, no decoding
 vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
+  ├── vde-fetching        (above)
+  └── vde-words           (below)
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
@@ -1830,6 +1833,26 @@ fine texture or fast motion, and scales its block size and high-pass filter with
 `xpsnr` filter). The whole-film number averages the root weighted error across pictures before taking decibels, never the decibels themselves. A higher number
 means less visible loss on the same film at the same resolution; it is not a scale across unrelated films, does not catch dropped or shifted frames, and does
 not account for HDR transfer curves or wide-gamut display tone mapping.
+
+## Weather
+
+`vde-sky` finds places, fetches and keeps forecasts from Open-Meteo, reckons the moon locally, converts units and turns a forecast into short sentences,
+without opening a window. It uses `vde-fetching`'s small `Requests` door (TLS, proxies, trust, size cap, timeout and cancellation) rather than an HTTP client
+of its own.
+
+- **What is sent to whom.** Nothing is sent automatically and no location is ever queried from the machine. Searching for a town waits for a pause in typing
+  (`SearchDebounce`, 300 ms) and sends only the typed text, the language code and `User-Agent: vde-sky/<version>` to `geocoding-api.open-meteo.com`. Fetching
+  a forecast or air quality rounds latitude and longitude to 0.1° (~11 km) before they leave the computer and sends only those rounded coordinates, the fixed
+  metric variable list and `User-Agent: vde-sky/<version>` to `api.open-meteo.com` and `air-quality-api.open-meteo.com`.
+- **Units and time.** Open-Meteo is always asked in one fixed metric set (°C, km/h, mm/cm), and `Units` converts for display (°C/°F, km/h, mph, m/s, kn;
+  mm/cm/in) with a default from `LC_MEASUREMENT` as `vde-words` knows the region. Local timestamps are resolved in the place's IANA time zone so fall-back
+  ambiguous hours stay distinct, spring-forward gaps do not fail, and polar days without sunrise or sunset yield `None`.
+- **Cache and pace.** The last answer for each rounded place lies in `$XDG_CACHE_HOME/vde/sky` in a versioned, CRC32-checked `postcard` file (at most 512 KiB
+  each, 64 places kept), written to a temporary file, synced and renamed so a crash never leaves half a file, and validated on read as if a stranger wrote it.
+  `RefreshPolicy` waits at least 30 minutes between automatic fetches (sooner only when asked), backs off exponentially after failures (1 minute up to 30 minutes,
+  honouring `Retry-After`), and asks nothing while offline.
+- **Sentences and moon.** `describe_now`, `describe_part`, `day_parts` and `describe_day` are pure functions over named thresholds using `vde-sky`'s Fluent
+  catalogue. `moon_at` computes moon phase and illumination locally from the timestamp.
 
 ## Drives
 
