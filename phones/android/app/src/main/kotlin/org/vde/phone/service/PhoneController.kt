@@ -973,6 +973,7 @@ class PhoneController(private val context: Context) {
             scope.launch {
                 runCatching { phone?.addPlace(computer.id, typedAddress) }
                 runCatching { phone?.lost(TYPED_PAIR_SERVICE) }
+                syncComputersFromEngine()
             }
         }
 

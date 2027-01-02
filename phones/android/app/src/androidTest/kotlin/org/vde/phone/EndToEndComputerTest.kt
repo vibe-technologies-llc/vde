@@ -88,7 +88,11 @@ class EndToEndComputerTest {
 
         assertEquals("Studio", state.activeComputer?.name)
         assertTrue(state.activeComputer?.isNear == true)
-        assertTrue(state.computers.any { it.id == computerId && it.typedPlaces.contains("10.0.2.2:23833") })
+        waitUntil("typed address kept with the computer") {
+            app.controller.state.value.computers.any {
+                it.id == computerId && it.typedPlaces.contains("10.0.2.2:23833")
+            }
+        }
     }
 
     @Test

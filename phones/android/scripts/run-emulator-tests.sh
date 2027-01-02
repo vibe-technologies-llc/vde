@@ -71,18 +71,53 @@ export QT_QPA_PLATFORM=offscreen
     -wipe-data > "$WORK_DIR/emulator.log" 2>&1 &
 EMU_PID=$!
 
-"$ADB" -s "$SERIAL" wait-for-device
-for _ in $(seq 1 180); do
-    BOOTED=$("$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
-    if [ "$BOOTED" = "1" ]; then
-        break
-    fi
-    sleep 2
-done
-
-if [ "${BOOTED:-0}" != "1" ]; then
-    echo "emulator failed to boot" >&2
+tell_what_went_wrong() {
+    echo "== emulator" >&2
     tail -n 60 "$WORK_DIR/emulator.log" >&2
+    echo "== crashes" >&2
+    timeout 20 "$ADB" -s "$SERIAL" logcat -b crash -d -t 200 >&2 || true
+    echo "== errors" >&2
+    timeout 20 "$ADB" -s "$SERIAL" logcat -d -t 200 '*:E' >&2 || true
+}
+
+is_ready() {
+    local booted service
+
+    booted=$(timeout 10 "$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') || return 1
+    [ "$booted" = "1" ] || return 1
+
+    for service in settings package activity input notification; do
+        timeout 10 "$ADB" -s "$SERIAL" shell service check "$service" 2>/dev/null | grep -q ": found" || return 1
+    done
+}
+
+wait_until_it_stays_ready() {
+    local times_ready=0
+
+    for _ in $(seq 1 180); do
+        if is_ready; then
+            times_ready=$((times_ready + 1))
+        else
+            times_ready=0
+        fi
+
+        if [ "$times_ready" -ge 5 ]; then
+            return 0
+        fi
+
+        sleep 2
+    done
+
+    return 1
+}
+
+trap 'tell_what_went_wrong' ERR
+
+"$ADB" -s "$SERIAL" wait-for-device
+
+if ! wait_until_it_stays_ready; then
+    echo "emulator failed to boot" >&2
+    tell_what_went_wrong
     exit 1
 fi
 
@@ -117,6 +152,7 @@ run_inst() {
     echo "$out"
     if ! echo "$out" | grep -q "OK ("; then
         echo "instrumented test failed: $target" >&2
+        tell_what_went_wrong
         exit 1
     fi
 }
