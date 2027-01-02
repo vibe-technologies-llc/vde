@@ -697,6 +697,13 @@ impl Paper {
         self.small(page)
     }
 
+    pub fn is_the_cover(&self, cut: &Cut) -> bool {
+        self.opened
+            .sizes
+            .first()
+            .is_some_and(|size| *cut == small_of(*size, 0, Tint::AsWritten))
+    }
+
     pub fn two_pages_shown(&self) -> Option<(u32, u32)> {
         if self.looks.layout == PageLayout::One {
             return None;

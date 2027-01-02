@@ -17,7 +17,7 @@ use vde_paged::{Document, Goal, Needle, Numbered, Tint};
 use vde_programs::{Dress, Mimes, own_icons};
 use vde_toolkit::{
     About, App, Command, Desk, Element, GridSaid, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
-    Pick, PlaneMoved, Post, SettingsTab, Stroke as PadStroke, TabAsked, TitleButton, Voiced,
+    Pick, PlaneMoved, Post, SettingsTab, Stroke as PadStroke, TabAsked, Voiced,
     config::{PageColours, PageFit, PageLayout, Settings},
     sheet::Change,
     theme::Appearance,
@@ -131,6 +131,7 @@ pub struct RemovedLately {
     pub path: PathBuf,
     pub title: String,
     pub left: Left,
+    pub cover: Option<Picture>,
 }
 
 pub struct Reader {
@@ -461,10 +462,9 @@ impl Reader {
 
         let cover_picture = match &said {
             Numbered::Drawn(_, cut, picture)
-                if cut.page == 0
-                    && cut.tint == Tint::AsWritten
-                    && !sheet.paper.was_locked
-                    && !sheet.paper.cover_saved =>
+                if !sheet.paper.was_locked
+                    && !sheet.paper.cover_saved
+                    && sheet.paper.is_the_cover(cut) =>
             {
                 Some(picture.clone())
             }
@@ -905,13 +905,18 @@ impl Reader {
                 path: entry.path.clone(),
                 title: entry.title,
                 left: entry.left,
+                cover: entry.cover,
             });
         }
 
         if let Some(place) = self.places_at.clone() {
-            let post = desk.post();
+            let (covers, post) = (self.covers_at.clone(), desk.post());
 
             thread::spawn(move || {
+                if let (Some(folder), Some(key)) = (covers, CoverKey::of_path(&path)) {
+                    covers::forget(&folder, &key);
+                }
+
                 if let Err(error) = places::remove(&place, &path) {
                     post.send(Message::Failed(Arc::new(error)));
                 }
@@ -929,6 +934,12 @@ impl Reader {
             let post = desk.post();
 
             thread::spawn(move || {
+                if let (Some(folder), Some(cover)) = (&covers, &removed.cover)
+                    && let Some(key) = CoverKey::of_path(&removed.path)
+                {
+                    covers::save(folder, &key, cover);
+                }
+
                 if let Err(error) = places::keep(&place, &[(removed.path, removed.left)]) {
                     post.send(Message::Failed(Arc::new(error)));
                 } else {
@@ -1209,19 +1220,11 @@ impl App for Reader {
         true
     }
 
-    fn pointer(&self) -> &'static str {
-        "default"
-    }
-
     fn title(&self) -> String {
         match self.paper().filter(|_| !self.own.is_in_front()) {
             Some(paper) => paper.name.clone(),
             None => words::pdf_reader().to_owned(),
         }
-    }
-
-    fn hides_the_tabs(&self) -> bool {
-        false
     }
 
     fn about(&self) -> Option<About> {
@@ -1238,10 +1241,6 @@ impl App for Reader {
 
     fn opens_its_settings(&self) -> Option<Message> {
         (!self.own.is_in_front()).then_some(Message::Own(OwnAsked::Open))
-    }
-
-    fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        Vec::new()
     }
 
     fn is_fitted(&mut self, width: f32, _: f32) -> bool {

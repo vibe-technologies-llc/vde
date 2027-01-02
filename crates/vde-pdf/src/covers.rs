@@ -78,6 +78,10 @@ pub fn save(folder: &Path, key: &CoverKey, picture: &Picture) {
     }
 }
 
+pub fn forget(folder: &Path, key: &CoverKey) {
+    let _ = fs::remove_file(folder.join(key.file_name()));
+}
+
 fn write_cover(folder: &Path, key: &CoverKey, picture: &Picture) -> io::Result<()> {
     fs::create_dir_all(folder)?;
 
@@ -163,7 +167,7 @@ mod tests {
 
     use vde_core::{Picture, Pixels, Size};
 
-    use super::{CoverKey, MOST_COVERS, load, save};
+    use super::{CoverKey, MOST_COVERS, forget, load, save};
 
     fn sample_picture() -> Picture {
         let mut pixels = Pixels::clear(Size {
@@ -212,6 +216,11 @@ mod tests {
         let count = fs::read_dir(&folder).unwrap().count();
 
         assert!(count <= MOST_COVERS);
+
+        save(&folder, &key, &picture);
+        forget(&folder, &key);
+
+        assert!(load(&folder, &key).is_none());
 
         let _ = fs::remove_dir_all(&folder);
     }

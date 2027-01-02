@@ -600,9 +600,6 @@ pub struct Pdf {
     pub layout: PageLayout,
     #[serde(rename = "continues")]
     pub goes_on_where_it_was: bool,
-    #[serde(rename = "shows-sidebar")]
-    pub shows_the_side: bool,
-    pub sidebar: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -1110,8 +1107,6 @@ impl Default for Pdf {
             fit: PageFit::default(),
             layout: PageLayout::default(),
             goes_on_where_it_was: true,
-            shows_the_side: false,
-            sidebar: None,
         }
     }
 }

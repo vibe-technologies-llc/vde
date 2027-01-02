@@ -64,18 +64,33 @@ pub fn page_preview(
         on.fill(page, paper.unwrap_or(WHITE), round);
 
         if let Some(picture) = &picture {
-            let outer = on.clip_within(page);
-
-            on.shapes.push(Shape::Picture {
-                rect: page,
-                picture: picture.clone(),
-                opacity: 1.0,
-            });
-            on.clip_to(outer);
+            rounded_picture((page, picture), (round, on.wear.raised), on);
         }
 
         on.border(page, line, round, thin);
     })
+}
+
+pub fn rounded_picture(
+    (rect, picture): (Rect, &Picture),
+    (round, behind): (f32, Rgb),
+    on: &mut Sketch<'_>,
+) {
+    let outer = on.clip_within(rect);
+    let past_the_corner = (round / 2.0).ceil();
+
+    on.shapes.push(Shape::Picture {
+        rect,
+        picture: picture.clone(),
+        opacity: 1.0,
+    });
+    on.border(
+        rect.inset(-past_the_corner),
+        behind,
+        round + past_the_corner,
+        past_the_corner,
+    );
+    on.clip_to(outer);
 }
 
 fn draw_a_page(

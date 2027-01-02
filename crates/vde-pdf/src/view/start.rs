@@ -1,13 +1,15 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Afloat, Area, Button, Drawn, Element, Ground, Menus, Room, Text, Tone, Way, Wide,
-    widgets::{Icon, Ink, Rect, Shape, Size},
+    Afloat, Area, Button, Drawn, Element, Ground, Menus, Room, Sign, Slab, SlabGround, Text, Tone,
+    Way, Wide,
+    widgets::{Icon, Ink, Rect, Size},
 };
 use vde_words::common;
 
 use crate::{
     app::{Message, Reader},
+    paint::rounded_picture,
     places::Lately,
     view::{format_number, offered},
     words,
@@ -173,14 +175,7 @@ fn recent_card(file: &Lately, cover_height: f32, details_tall: f32) -> Element<M
             on.fill(rect, wear.raised, radius);
 
             if let Some(picture) = &cover {
-                let outer = on.clip_within(rect);
-
-                on.shapes.push(Shape::Picture {
-                    rect,
-                    picture: picture.clone(),
-                    opacity: 1.0,
-                });
-                on.clip_to(outer);
+                rounded_picture((rect, picture), (radius, wear.ground), on);
             } else {
                 on.icon_within(rect, 28.0, Icon::Page, wear.faint, wear.raised);
             }
@@ -285,29 +280,33 @@ fn undo_banner(reader: &Reader) -> Option<Afloat<Message>> {
     let removed = reader.removed_lately.as_ref()?;
     let label = words::removed_from_recent(removed.title.clone());
 
-    let inner = Element::from(Area {
-        key: "undo-recent-bar".to_owned(),
-        ground: Ground::Clear,
-        wide: Wide::Snug,
-        least: 32.0,
-        around: (8.0, 2.0),
-        is_chosen: false,
-        is_from_the_top: false,
-        means: Some(Message::DismissUndo),
-        menu: None,
-        told: None,
-        inner: Element::apart(
-            10,
-            vec![
-                Element::Text(Text {
-                    text: label,
-                    size: Size::Plain,
-                    tone: Tone::Plain,
-                    is_bold: false,
-                }),
-                Element::button(common::undo(), Message::UndoRemoveLately),
-            ],
-        ),
+    let inner = Element::from(Slab {
+        ground: SlabGround::Raised,
+        corner: 10.0,
+        around: Room {
+            before: 14.0,
+            after: 6.0,
+            above: 6.0,
+            below: 6.0,
+        },
+        inner: Element::from(Area {
+            wide: Wide::Snug,
+            ..Area::of(
+                "undo-recent-bar",
+                Element::apart(
+                    10,
+                    vec![
+                        Element::text(label),
+                        Element::button(common::undo(), Message::UndoRemoveLately),
+                        Element::Sign(Sign {
+                            means: Some(Message::DismissUndo),
+                            ..Sign::of(Icon::Close)
+                        })
+                        .told(common::close()),
+                    ],
+                ),
+            )
+        }),
     });
 
     Some(Afloat {

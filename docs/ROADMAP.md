@@ -16,11 +16,11 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the PDF reader, and the keyboard on the screen and the pointer without a mouse.
+- Begun: the keyboard on the screen and the pointer without a mouse.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
-  backup and the PDF reader (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
+  backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
 
 ## 1. What goes wrong today
 
