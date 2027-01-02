@@ -68,6 +68,7 @@ impl Tones {
             mixed(self.letters, self.ground, share),
         ]
         .map(luminance);
+
         let apart = letters - ground;
 
         let covers = if apart.abs() < LEAST_APART {

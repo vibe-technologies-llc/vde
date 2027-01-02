@@ -1295,7 +1295,10 @@ fn brings_its_own_room<M>(element: &Element<M>) -> bool {
         Element::Area(area) if area.is_chosen => brings_its_own_room(&area.inner),
 
         Element::Area(area) => {
-            area.ground == Ground::Opened || matches!(&area.inner, Element::Around(..))
+            matches!(
+                area.ground,
+                Ground::Opened | Ground::Folded | Ground::Unfolded
+            ) || matches!(&area.inner, Element::Around(..))
         }
 
         _ => false,

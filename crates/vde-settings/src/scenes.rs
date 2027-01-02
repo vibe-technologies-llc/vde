@@ -206,6 +206,7 @@ impl Scene {
         const ASIDE: f32 = 0.25;
         const ROW: f32 = 15.0;
         const SIGN: f32 = 8.0;
+        const LEAST_FOR_A_FOLDER: f32 = 26.0;
 
         let wear = *on.wear;
         let radius = on.of(6.0);
@@ -292,12 +293,15 @@ impl Scene {
             );
         }
 
-        let across = ((page.width - on.of(12.0)) / 4.0).floor();
         let side = on.of(20.0);
+        let room = page.width - on.of(12.0);
+        let columns = (room / on.of(LEAST_FOR_A_FOLDER)).floor().clamp(1.0, 4.0) as u8;
+
+        let across = (room / f32::from(columns)).floor();
         let down = on.of(38.0);
 
-        for place in 0..8_u8 {
-            let (column, line) = (f32::from(place % 4), f32::from(place / 4));
+        for place in 0..2 * columns {
+            let (column, line) = (f32::from(place % columns), f32::from(place / columns));
 
             let cell = Rect::new(
                 page.x + on.of(6.0) + column * across,

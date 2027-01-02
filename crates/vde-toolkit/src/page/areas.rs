@@ -1,5 +1,5 @@
 use vde_core::Rgb;
-use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
+use vde_widgets::{Along, Coming, Entrance, Glider, Measure, Moving, Rect, Tint, Wear, mixed};
 
 use super::{
     Deed, LiesOn, Pen, RADIUS,
@@ -11,7 +11,6 @@ use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 pub const CARD: f32 = 10.0;
 const BUTTON: f32 = 7.0;
 const WELL: f32 = 8.0;
-const WINDOW: f32 = 12.0;
 const INSIDE_A_ROW: f32 = 3.0;
 const TOWARDS_THE_TEXT: f32 = 0.06;
 const EDGE_OF_WHAT_IS_WRITTEN: f32 = 3.0;
@@ -27,7 +26,7 @@ pub fn ground_of_a_button_on_what_is_opened(wear: &Wear) -> Rgb {
 
 fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
     match ground {
-        Ground::Clear | Ground::Backdrop => behind,
+        Ground::Clear | Ground::Backdrop | Ground::Folded => behind,
 
         Ground::Button => {
             if behind == ground_of_what_is_opened(wear) {
@@ -37,11 +36,10 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
             }
         }
 
-        Ground::Bar | Ground::Stage | Ground::Foot | Ground::Window | Ground::Band => wear.bar,
-        Ground::AboveTheFoot => wear.ground,
+        Ground::Bar | Ground::Stage | Ground::Foot | Ground::Band => wear.bar,
         Ground::WarningBand => mixed(wear.bar, wear.warning, 0.11),
         Ground::Card | Ground::Strip => wear.raised,
-        Ground::Opened => ground_of_what_is_opened(wear),
+        Ground::Opened | Ground::Unfolded => ground_of_what_is_opened(wear),
         Ground::Well => wear.ground,
         Ground::Warning => mixed(wear.ground, wear.warning, 0.13),
         Ground::Ruled(Ruled::Page) => wear.ground,
@@ -58,6 +56,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_an_area(&mut self, area: &Area<M>, rect: Rect) {
         const BELOW: f32 = 16.0;
 
+        if matches!(area.ground, Ground::Folded | Ground::Unfolded) {
+            self.draw_what_folds(area, rect);
+            return;
+        }
+
         if area.ground != Ground::Strip {
             self.draw_an_area_where_it_lies(area, rect);
             return;
@@ -70,6 +73,33 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             (0.0, rises_by),
         ));
         self.draw_an_area_where_it_lies(area, rect);
+        self.on.entered();
+    }
+
+    fn draw_what_folds(&mut self, area: &Area<M>, rect: Rect) {
+        let who = who_of_an_area(&area.key);
+        let ground = Glider::Of(named((who, "what folds")));
+        let shows = if area.ground == Ground::Unfolded {
+            1.0
+        } else {
+            0.0
+        };
+
+        self.glides(named((who, "folds")), rect);
+        self.on.moving(Moving::Gliding {
+            who: ground,
+            along: Along::Down,
+            rect,
+            tint: Tint::solid(ground_of_what_is_opened(self.on.wear)).faded(shows),
+            radius: self.on.of(WELL),
+            is_held: false,
+        });
+        self.on.moving(Moving::ClipTo(ground));
+
+        let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
+
+        self.draw_an_area_where_it_lies(area, rect);
+        self.lies_from = lies_from;
         self.on.entered();
     }
 
@@ -109,9 +139,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
 
             Ground::Card | Ground::Stage | Ground::Strip => CARD,
-            Ground::Opened | Ground::Well | Ground::Warning => WELL,
+
+            Ground::Opened | Ground::Folded | Ground::Unfolded | Ground::Well | Ground::Warning => {
+                WELL
+            }
+
             Ground::Button => BUTTON,
-            Ground::Window | Ground::AboveTheFoot => WINDOW,
         });
 
         let rest = if area.is_chosen {
@@ -136,10 +169,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             rect
         };
 
-        if area.ground == Ground::Window {
-            self.on.shade(rect, self.on.of(44.0), 0.34);
-        }
-
         let behind = if area.is_chosen && self.has_one_mark() {
             let ground = ground_of(area.ground, &wear, self.behind);
             let over = mixed(ground, wear.text, 0.07);
@@ -151,7 +180,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             });
             rest
         } else {
-            if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
+            let is_filled = area.ground != Ground::Unfolded
+                && (rest != self.behind || area.ground == Ground::Ruled(Ruled::Page));
+
+            if is_filled {
                 self.on.fill(filled, rest, radius);
             }
 
@@ -200,23 +232,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.fill(edge, line, 0.0);
-        }
-
-        if area.ground == Ground::AboveTheFoot {
-            let (thin, round) = (self.on.thin(), radius.min(rect.height));
-            let square = Rect {
-                y: rect.bottom() - round,
-                height: round,
-                ..rect
-            };
-            let edge = Rect {
-                y: rect.bottom() - thin,
-                height: thin,
-                ..rect
-            };
-
-            self.on.fill(square, rest, 0.0);
-            self.on.fill(edge, wear.line, 0.0);
         }
 
         if area.ground == Ground::Foot {
@@ -309,9 +324,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let outer_end = std::mem::replace(&mut self.ground_ends_at, ground_ends_at);
 
         self.lies_on = match area.ground {
-            Ground::Clear | Ground::Backdrop => lay_on,
+            Ground::Clear | Ground::Backdrop | Ground::Folded => lay_on,
             Ground::Card => LiesOn::Card,
-            Ground::Opened => LiesOn::WhatIsOpened,
+            Ground::Opened | Ground::Unfolded => LiesOn::WhatIsOpened,
             Ground::Band => LiesOn::Band,
             Ground::WarningBand => LiesOn::WarningBand,
             _ => LiesOn::Anything,
@@ -330,10 +345,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.lies_on = lay_on;
         self.ground_ends_at = outer_end;
         self.behind = outer;
-
-        if area.ground == Ground::Window {
-            self.on.border(rect, wear.line, radius, self.on.thin());
-        }
 
         if can_be_pressed {
             let ring = self.on.of(INSIDE_A_ROW);

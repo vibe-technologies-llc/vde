@@ -227,11 +227,17 @@ pub fn worth_asking_for(app: &SettingsApp) -> Vec<Row> {
 }
 
 pub fn names_worth_telling(app: &SettingsApp) -> Vec<String> {
-    KINDS_WORTH_ASKING_FOR
-        .into_iter()
-        .filter_map(|kind| app.defaults.openers_of(kind).first().copied())
-        .map(|program| program.name.clone())
-        .collect()
+    let mut names: Vec<String> = Vec::new();
+
+    for kind in KINDS_WORTH_ASKING_FOR {
+        let opener = app.defaults.openers_of(kind).first().copied();
+
+        if let Some(opener) = opener.filter(|opener| !names.contains(&opener.name)) {
+            names.push(opener.name.clone());
+        }
+    }
+
+    names
 }
 
 fn row_of_the_terminal(defaults: &Defaults, faces: &Faces) -> Row {

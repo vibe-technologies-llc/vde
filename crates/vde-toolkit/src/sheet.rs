@@ -198,10 +198,11 @@ impl<M: Clone> Opens<M> {
         }
         .view();
 
-        if !fold.is_open {
-            return row;
-        }
-
+        let ground = if fold.is_open {
+            Ground::Unfolded
+        } else {
+            Ground::Folded
+        };
         let below = rows.into_iter().enumerate().map(|(place, row)| {
             let (element, is_chosen) = match row.element {
                 Element::Area(area) if area.key == MARKED => (area.inner, true),
@@ -224,16 +225,18 @@ impl<M: Clone> Opens<M> {
             .into()
         });
 
-        Area {
-            ground: Ground::Opened,
-            ..Area::of(
+        let below = fold.is_open.then(|| {
+            Element::gliding(
                 format!("opened {}", fold.key),
-                Element::stacked(
-                    std::iter::once(row)
-                        .chain(below)
-                        .chain([Element::gap(BELOW)])
-                        .collect(),
-                ),
+                Element::stacked(below.chain([Element::gap(BELOW)]).collect()),
+            )
+        });
+
+        Area {
+            ground,
+            ..Area::of(
+                format!("folds {}", fold.key),
+                Element::stacked([row].into_iter().chain(below).collect()),
             )
         }
         .into()

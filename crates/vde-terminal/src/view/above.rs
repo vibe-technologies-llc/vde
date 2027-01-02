@@ -333,6 +333,7 @@ fn find_row(terminals: &Terminals) -> Element<Message> {
     };
     let size = terminals.size_of_text();
     let wide = BEFORE_THE_TALLY + size * A_LETTER * tally.chars().count() as f32;
+
     let counted = Element::Drawn(Drawn {
         wide: Some(wide.max(size * LEAST_TALLY)),
         tall: 20.0,

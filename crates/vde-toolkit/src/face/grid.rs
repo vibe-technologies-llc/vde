@@ -1150,6 +1150,7 @@ mod tests {
     fn a_grid_gives_way_to_what_covers_it_only_as_far_as_its_last_rows_are_free() {
         let fits = |down| {
             let mut face = face_of(|screen| screen.down = down);
+
             let row = face.page.grids[0].cell.1;
             let y = face.page.grids[0].area.y;
             let fit = heard(&mut face)

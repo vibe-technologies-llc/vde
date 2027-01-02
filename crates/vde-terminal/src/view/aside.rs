@@ -21,14 +21,10 @@ pub fn with_tabs_beside(terminals: &Terminals, body: Element<Message>) -> Elemen
     const USUAL: f32 = 200.0;
     const WIDEST: f32 = 1.5;
 
-    let wide = terminals
-        .own
-        .now()
-        .terminal
-        .sidebar
-        .map_or(USUAL * terminals.size_of_text().clamp(1.0, WIDEST), |wide| {
-            wide as f32
-        });
+    let wide = terminals.own.now().terminal.sidebar.map_or(
+        USUAL * terminals.size_of_text().clamp(1.0, WIDEST),
+        |wide| wide as f32,
+    );
 
     Element::framed(Frame {
         aside: Some(Aside {

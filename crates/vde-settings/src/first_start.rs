@@ -19,11 +19,11 @@ use vde_start::name_of_a_page;
 use vde_status::{Heeded, Tidings};
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
-    App, Area, Desk, Drawn, Element, Ground, Leaf, Place as Lies, Room, Setting, Text, Tone,
-    Typing,
+    Answer as FootButton, Answered, App, Area, Desk, Drawn, Element, Ground, Leaf, OnTheFoot,
+    Place as Lies, Prompt, Room, Setting, Text, Tone, Typing,
     config::Settings as Worn,
     in_a_card::{self, CardRow},
-    widgets::{Icon, Size},
+    widgets::{Icon, Size, keys_in_words},
 };
 use vde_words::Language;
 
@@ -66,7 +66,6 @@ pub struct Welcome {
     layouts_before: Vec<Used>,
     tried: String,
     has_asked_for_a_network: bool,
-    tall: f32,
     has_started: Arc<AtomicBool>,
 }
 
@@ -120,7 +119,6 @@ impl Welcome {
             opened: None,
             tried: String::new(),
             has_asked_for_a_network: false,
-            tall: f32::INFINITY,
             has_started: Arc::default(),
         }
     }
@@ -227,7 +225,7 @@ impl Welcome {
 
     fn row(&self, answer: Answer) -> Element<Message> {
         const TALL: f32 = 42.0;
-        const BESIDE: f32 = 12.0;
+        const BESIDE: f32 = 6.0;
         const BETWEEN: u16 = 12;
         const WIDEST_ANSWER: f32 = 330.0;
 
@@ -259,8 +257,8 @@ impl Welcome {
 
     fn opened(&self, answer: Answer) -> Element<Message> {
         const UNDER_THE_NAMES: Room = Room {
-            before: 42.0,
-            after: 12.0,
+            before: 36.0,
+            after: 6.0,
             above: 4.0,
             below: 12.0,
         };
@@ -416,9 +414,9 @@ impl Welcome {
 
     fn head(&self) -> Element<Message> {
         const AROUND: Room = Room {
-            before: 24.0,
-            after: 24.0,
-            above: 24.0,
+            before: 6.0,
+            after: 6.0,
+            above: 6.0,
             below: 16.0,
         };
 
@@ -444,27 +442,19 @@ impl Welcome {
     }
 
     fn rows(&self) -> Element<Message> {
-        const AROUND: Room = Room {
-            before: 12.0,
-            after: 12.0,
-            above: 6.0,
-            below: 10.0,
-        };
-        const BESIDES_THE_ROWS: f32 = 200.0;
+        let rows = self.answers().map(|answer| {
+            let opened = (self.opened == Some(answer)).then(|| self.opened(answer));
 
-        let rows = self
-            .answers()
-            .flat_map(|answer| {
-                let opened = (self.opened == Some(answer)).then(|| self.opened(answer));
-
-                [Element::gliding(format!("{answer:?}"), self.row(answer))]
-                    .into_iter()
-                    .chain(opened)
+            Element::from(Area {
+                ground: Ground::Folded,
+                ..Area::of(
+                    format!("folds {answer:?}"),
+                    Element::stacked([self.row(answer)].into_iter().chain(opened).collect()),
+                )
             })
-            .collect();
-        let rows = Element::with_room(AROUND, Element::stacked(rows));
+        });
 
-        Element::no_taller_than(self.tall - BESIDES_THE_ROWS, "answers", rows)
+        Element::stacked(rows.collect())
     }
 }
 
@@ -550,51 +540,31 @@ impl App for Welcome {
     }
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
-        let is_another = self.tall != height;
-
-        self.tall = height;
-        self.app.is_fitted(width, height) || is_another
+        self.app.is_fitted(width, height)
     }
 
     fn view(&self) -> Element<Message> {
         const WIDE: f32 = 640.0;
-        const FOOT: f32 = 54.0;
-        const BESIDE: f32 = 24.0;
+        const USUAL_HEIGHT: f32 = 560.0;
+        const AROUND_THE_RULE: f32 = 6.0;
 
-        let above = Element::from(Area {
-            ground: Ground::AboveTheFoot,
-            ..Area::of(
-                "answers",
-                Element::stacked(vec![self.head(), rule(), self.rows()]),
-            )
-        });
-        let foot = Element::from(Area {
-            least: FOOT,
-            around: (BESIDE, 0.0),
-            ..Area::of(
-                "foot",
-                Element::row(vec![
-                    in_a_card::small(words::first_again(), Tone::Faint),
-                    Element::Spread,
-                    Element::main_button(words::first_begin(), Asked::Start.into()),
-                ]),
-            )
-        });
+        let body = Element::stacked(vec![
+            self.head(),
+            rule(),
+            Element::gap(AROUND_THE_RULE),
+            self.rows(),
+        ]);
+        let start = FootButton::main(words::first_begin(), Some(Asked::Start.into()));
 
-        let card = Element::from(Area {
-            ground: Ground::Window,
-            ..Area::of("welcome", Element::stacked(vec![above, foot]))
-        });
+        let view = Answered::by(body, vec![start])
+            .with_aside(Some(OnTheFoot::Said(words::first_again().to_owned())));
 
-        Element::column(vec![
-            Element::Spread,
-            Element::row(vec![
-                Element::Spread,
-                Element::at_most(WIDE, card),
-                Element::Spread,
-            ]),
-            Element::Spread,
-        ])
+        Prompt {
+            wide: WIDE,
+            usual_height: USUAL_HEIGHT,
+            ..Prompt::of(view.into())
+        }
+        .into()
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
@@ -641,14 +611,14 @@ fn keys_worth_knowing(settings: &Settings) -> String {
     let first_of = |does| settings.keys.of(does).first().map(ToString::to_string);
 
     [
-        (words::first_key_menu(), Some("Super".to_owned())),
+        (words::first_key_menu(), Some("super".to_owned())),
         (words::first_key_clipboard(), first_of(Does::Clipboard)),
         (words::first_key_emoji(), first_of(Does::Emoji)),
         (words::first_key_picture(), first_of(Does::Picture)),
         (words::first_key_windows(), first_of(Does::ShowAllWindows)),
     ]
     .into_iter()
-    .filter_map(|(name, keys)| Some(words::first_key_told(keys?, name)))
+    .filter_map(|(name, keys)| Some(words::first_key_told(keys_in_words(&keys?), name)))
     .collect::<Vec<_>>()
     .join("\n")
 }
