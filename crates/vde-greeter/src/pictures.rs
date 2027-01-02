@@ -9,7 +9,9 @@ use vde_core::{Pixels, Secret};
 use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
 use vde_picture::write_a_png;
 use vde_status::{Battery, KeyRack, KeyStands, Leaving, Power, Proves, Scan, Touched};
-use vde_toolkit::{BESIDE_WHAT_IS_RAISED, Offscreen, config::Settings, render::Renderer};
+use vde_toolkit::{
+    BESIDE_WHAT_IS_RAISED, Offscreen, config::Settings, render::Renderer, theme::Appearance,
+};
 use vde_words::Language;
 
 use crate::{
@@ -248,11 +250,8 @@ fn the_login_screen_with_somebody_signed_in_is_drawn() {
             let (asks, _asked) = channel();
             let host = host_heard_by(asks);
             let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
-            let mut greeter = Greeter::new(host, None);
 
-            greeter.is_on("workshop");
-
-            let mut window = Offscreen::of(greeter, &settings, measure);
+            let mut window = Offscreen::of(Greeter::new(host, None), &settings, measure);
             let mut welcome = welcome(people, false);
 
             welcome.people[0].is_signed_in = true;
@@ -427,5 +426,112 @@ fn the_menus_of_the_login_screen_are_drawn_to_look_at() {
         let path = Path::new(INTO).join(format!("menu-{menu}.png"));
 
         write_a_png(&screen, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_login_screen_is_drawn_as_it_was_designed() {
+    const MARA: &[&str] = &["Mara Lind"];
+    const THREE: &[&str] = &["Mara Lind", "Ines Lind", "Jonas Berg"];
+    const MANY: &[&str] = &[
+        "Mara Lind",
+        "Ines Lind",
+        "Jonas Berg",
+        "Helga Kristín Þórðardóttir-Magnússon",
+        "Viktor Petrov",
+        "Guest account",
+    ];
+
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let typed = || Message::Typed(Secret::of("a new one"));
+    let change = || {
+        Message::Told(Told::Change {
+            step: 1,
+            said: Vec::new(),
+            prompt: "New password: ".to_owned(),
+        })
+    };
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        for (name, people, messages, raised) in [
+            ("login", THREE, vec![typed()], None),
+            ("power", MARA, Vec::new(), Some("power")),
+            ("desktops", MARA, Vec::new(), Some("desktops")),
+            ("expired", MARA, vec![change()], None),
+            ("many", MANY, Vec::new(), None),
+            (
+                "wrong",
+                MARA,
+                vec![Message::Told(Told::Refused(Refusal::Wrong {
+                    again_in: Duration::ZERO,
+                }))],
+                None,
+            ),
+        ] {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.text.size = text;
+            settings.keyboard.layout = Some("gb".to_owned());
+
+            let (asks, _asked) = channel();
+            let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
+            let greeter = Greeter::new(host_heard_by(asks), None);
+
+            let mut window = Offscreen::of(greeter, &settings, measure);
+            let mut welcomed = welcome(people, false);
+
+            if let [_, second, _] = &mut welcomed.people[..] {
+                second.is_signed_in = true;
+            }
+
+            welcomed.desktops.push(Desktop {
+                id: "plasma".to_owned(),
+                name: "Plasma".to_owned(),
+                speaks_x11: false,
+            });
+            window.is_sized(864, 540);
+            window.raises_what_opens();
+            window.says(Message::Told(Told::Welcome(welcomed)));
+            window.says(Message::Ends(Leaving::ALL.to_vec()));
+
+            for message in messages {
+                window.says(message);
+            }
+
+            if let Some(raised) = raised {
+                window.raises(raised);
+            }
+
+            window.waits(Duration::from_secs(2));
+
+            let mut pixels = window.pictured(&renderer).unwrap();
+
+            if let Some(leaf) = window.pictured_raised(&renderer).unwrap() {
+                let scale = pixels.size.height / 540;
+                let left = if raised == Some("power") {
+                    pixels.size.width - leaf.size.width
+                } else {
+                    0
+                };
+                let top = pixels.size.height - 48 * scale - leaf.size.height;
+
+                laid_over(&mut pixels, &leaf, (left, top));
+            }
+
+            let path = Path::new(INTO).join(format!("drawn-{look}-{name}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
     }
 }
