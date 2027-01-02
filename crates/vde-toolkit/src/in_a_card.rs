@@ -220,7 +220,7 @@ pub fn bar_of<M>(tall: f32, share: f32) -> Element<M> {
             };
             let (off, light) = (on.wear.lifted, on.wear.accent);
 
-            on.fill(track, off, track.height / 2.0);
+            on.rail(track, off);
             on.fill(full, light, track.height / 2.0);
         }),
     })
@@ -267,7 +267,7 @@ pub fn running_bar<M>(tall: f32) -> Element<M> {
             let last = first.moved(inner.width - first.width, 0.0);
             let (off, tint) = (on.wear.off, Tint::solid(on.wear.accent));
 
-            on.fill(track, off, tall / 2.0);
+            on.rail(track, off);
             on.moving(Moving::Hop {
                 stops: vec![first, last],
                 tint,

@@ -324,6 +324,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         run: Run,
     ) {
         const DOT: f32 = 4.0;
+        const LONG: f32 = 14.0;
+        const THICK: f32 = 3.0;
         const AWAY: f32 = 1.0;
         const OF_THE_TEXT: f32 = 0.55;
         const HALFWAY: f32 = 0.5;
@@ -331,7 +333,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let who = who_of(tile);
         let is_open = !tile.windows.is_empty() && !tile.is_chosen && !has_a_number;
-        let (dot, away) = (self.on.of(DOT), self.on.of(AWAY));
+        let (dot, long, away) = (self.on.of(DOT), self.on.of(LONG), self.on.of(AWAY));
 
         let at = match (run.is_upright, edge) {
             (true, Edge::Right) => Rect {
@@ -363,6 +365,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             dot / 2.0,
             is_open || tile.is_beginning,
         );
+
+        let thick = self.on.of(THICK);
+        let in_use = if run.is_upright {
+            at.centered(thick, long)
+        } else {
+            at.centered(long, thick)
+        };
+
+        self.on.glow(
+            ("in use", who),
+            in_use,
+            wear.accent,
+            thick / 2.0,
+            tile.is_chosen && !tile.windows.is_empty(),
+        );
     }
 
     fn draw_how_far_it_is(&mut self, percent: u8, slot: Rect) {
@@ -385,7 +402,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
         let round = (thick / 2.0).max(1.0);
 
-        self.on.fill(track, wear.lifted, round);
+        self.on.rail(track, wear.lifted);
         self.on.fill(done, wear.accent, round);
     }
 

@@ -40,6 +40,7 @@ static const uint SHADE = 2;
 static const uint LIGHT = 3;
 static const uint WEDGE = 4;
 static const uint SATIN = 5;
+static const uint DEEP = 6;
 
 static const uint QUARTER = 1;
 static const uint HALF = 2;
@@ -503,6 +504,70 @@ Corner shape_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     return corner_of(is_a_wedge ? around_a_wedge(quad) : quad.area, vertex, instance);
 }
 
+float3 unpacked(float packed)
+{
+    uint whole = uint(packed);
+
+    return float3(whole & 255u, (whole >> 8) & 255u, whole >> 16);
+}
+
+float3 signed_shares(float packed)
+{
+    return (unpacked(packed) - 127.0) / 127.0;
+}
+
+float3 lit_or_shaded(float3 seen, float share, float where)
+{
+    return lerp(seen, share > 0.0 ? 1.0 : 0.0, abs(share) * where);
+}
+
+float4 with_depth(Quad quad, float2 from_center, float2 half_size)
+{
+    static const float SOFT = 1.5;
+    static const float SEEN_TO_LIGHT = 2.2;
+
+    float4 made = quad.across_and_down;
+    float3 edges = signed_shares(made.w);
+    float3 measures = unpacked(quad.origin.y);
+    float below = (measures.x - 127.0) / 127.0;
+    float scale = measures.y / 32.0;
+    float2 half_box = half_size - measures.z;
+
+    float outwards = distance_to_box(from_center, half_box, quad.corner);
+    float outwards_below =
+        distance_to_box(from_center - float2(0.0, scale), half_box, quad.corner);
+    float covered = saturate(0.5 - outwards);
+    float down = saturate((from_center.y + half_box.y) / (2.0 * half_box.y));
+
+    float3 seen = lerp(sqrt(made.xyz), sqrt(quad.colour.rgb), down);
+    float soft = smoothstep(-SOFT * scale, SOFT * scale, outwards_below);
+
+    seen = lit_or_shaded(seen, -edges.z, soft);
+    seen = lit_or_shaded(
+        seen, lerp(edges.x, edges.y, down), covered * saturate(outwards + 0.5 + max(scale, 1.0)));
+
+    float3 colour = seen * seen;
+
+    if (below == 0.0)
+        return float4(colour, covered);
+
+    if (below > 0.0)
+    {
+        float lip = saturate(0.5 - outwards_below) * (1.0 - covered);
+        float resting = sqrt(quad.colour.g);
+        float lit = lerp(resting, 1.0, below);
+        float share = (lit * lit - quad.colour.g) / max(1.0 - quad.colour.g, 0.001);
+        float shown = covered + lip * share;
+
+        return float4((colour * covered + lip * share) / max(shown, 0.0001), shown);
+    }
+
+    float dark = 1.0 - pow(1.0 + below * (1.0 - soft), SEEN_TO_LIGHT);
+    float shown = covered + (1.0 - covered) * dark;
+
+    return float4(colour * covered / max(shown, 0.0001), shown);
+}
+
 [shader("fragment")]
 float4 quad_pixel(Corner corner) : SV_Target
 {
@@ -575,7 +640,7 @@ float4 quad_pixel(Corner corner) : SV_Target
             shown *= saturate(0.5 - distance);
         }
     }
-    else if (quad.corner > 0.0)
+    else if (kind != DEEP && quad.corner > 0.0)
     {
         shown *= saturate(0.5 - distance_to_box(from_center, half_size, quad.corner));
     }
@@ -590,19 +655,15 @@ float4 quad_pixel(Corner corner) : SV_Target
 
     if (kind == SATIN)
     {
-        static const float LEAST_OF_A_RIM = 0.25;
-        float from = floor(quad.origin.y);
-        float rim = quad.origin.y - from;
-        float outwards = distance_to_box(from_center, half_size, quad.corner);
-        float on_the_edge = saturate(0.5 - outwards) - saturate(-0.5 - outwards);
-
-        float light = falling_from_above(within.y + from, made.w);
-        float thicker = frac(quad.origin.x) / 0.99;
-
-        colour = lerp(colour, made.xyz, light);
-        shown *= lerp(1.0, thicker / max(quad.colour.a, 0.001), light);
-        colour = lerp(colour, float3(1.0), rim * lerp(LEAST_OF_A_RIM, 1.0, light) * on_the_edge);
+        colour = lerp(colour, made.xyz, falling_from_above(within.y + quad.origin.y, made.w));
         colour += one_step_at(colour) * (noise_at(within) - 0.5);
+    }
+    else if (kind == DEEP)
+    {
+        float4 deep = with_depth(quad, from_center, half_size);
+
+        colour = deep.rgb + one_step_at(deep.rgb) * (noise_at(within) - 0.5);
+        shown *= deep.a;
     }
 
     shown *= in_window * opacity_of(round);

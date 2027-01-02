@@ -1,5 +1,5 @@
 use vde_core::Rgb;
-use vde_theme::contrast;
+use vde_theme::{Piece, contrast};
 
 use super::{
     Doing, Hit,
@@ -655,16 +655,26 @@ pub fn draw_a_switch_on(
     };
 
     light_around(key, rect.inset(-on.of(AROUND)), ground, touch, on);
-    on.fill(rect, off, round);
-    on.glow(("track", key), rect, wear.accent, round, is_on);
+    on.sunk(rect, off, round);
+    on.moving(Moving::Glow {
+        who: named(("track", key)),
+        rect,
+        tint: on.tint_as(Piece::LitTrack, wear.accent),
+        radius: round,
+        is_on,
+    });
     light_over(key, (rect, round), (ground, ink), touch, on);
-    on.gliding(
-        thumb_of(key),
-        Along::Across,
-        Rect::new(left, rect.y + gap, long, side),
-        knob,
-        side / 2.0,
-    );
+
+    let piece = if is_on { Piece::KnobOn } else { Piece::KnobOff };
+
+    on.moving(Moving::Gliding {
+        who: thumb_of(key),
+        along: Along::Across,
+        rect: Rect::new(left, rect.y + gap, long, side),
+        tint: on.tint_as(piece, knob),
+        radius: side / 2.0,
+        is_held: false,
+    });
 }
 
 pub fn draw_choice(
@@ -785,7 +795,7 @@ pub fn draw_a_touched_slider(
         side,
     );
 
-    on.fill(track, track_at_rest(style.ground, &wear), round);
+    on.rail(track, track_at_rest(style.ground, &wear));
     light_around_a_knob(key, knob, colour, touch, on);
 
     let filled = Rect {
@@ -794,16 +804,19 @@ pub fn draw_a_touched_slider(
     };
     let inner = knob.inset(on.of(2.5));
 
-    for (part, rect, colour, radius) in [
-        ("filled", filled, colour, round),
-        ("knob", knob, colour, side / 2.0),
-        ("inner", inner, style.ground, inner.width / 2.0),
-    ] {
+    let parts = [
+        ("filled", filled, Tint::solid(colour), round),
+        ("knob", knob, on.tint_as(Piece::KnobOn, colour), side / 2.0),
+        ("inner", inner, Tint::solid(style.ground), inner.width / 2.0),
+    ];
+    let has_an_eye = !wear.is_satin;
+
+    for (part, rect, tint, radius) in parts.into_iter().take(2 + usize::from(has_an_eye)) {
         on.moving(Moving::Gliding {
             who: Glider::Of(named((part, key))),
             along: Along::Across,
             rect,
-            tint: Tint::solid(colour),
+            tint,
             radius,
             is_held: style.is_slid,
         });

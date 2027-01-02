@@ -13,8 +13,8 @@ use vde_words::Language;
 use crate::{
     app::{App, Place},
     desk::Desk,
-    dock::{Dock, Docked, Knob, Tile},
-    element::{Element, Leaf, Shuffle},
+    dock::{Dock, Docked, Knob, Small, Tile},
+    element::{Element, Leaf, Shuffle, Sign, Tone},
     extent::Extent,
     face::{Face, Over},
     previews::{Peek, Preview, Previews},
@@ -1094,4 +1094,110 @@ fn a_long_list_of_windows_ends_above_the_row_that_opens_another() {
 
     assert!(list.bottom() <= another.y);
     assert!(another.bottom() <= card.bottom());
+}
+
+struct Tray {
+    smalls: Vec<&'static str>,
+}
+
+impl App for Tray {
+    type Message = Said;
+
+    fn title(&self) -> String {
+        "Tray".to_owned()
+    }
+
+    fn view(&self) -> Element<Said> {
+        let small = |told: &&'static str| {
+            Docked::Small(Box::new(Small {
+                key: (*told).to_owned(),
+                told: (*told).to_owned(),
+                sign: Sign {
+                    icon: Icon::Window,
+                    text: String::new(),
+                    tone: Tone::Plain,
+                    picture: None,
+                    means: Some(Said::Pressed(told)),
+                    menu: None,
+                    wheeled: None,
+                },
+                leaf: None,
+                order: None,
+            }))
+        };
+
+        Element::from(Dock {
+            thick: THICK as f32,
+            edge: Edge::Bottom,
+            parts: self.smalls.iter().map(small).collect(),
+        })
+    }
+
+    fn update(&mut self, _: Said, _: &mut Desk<Said>) {}
+}
+
+#[test]
+fn a_sign_goes_dark_once_the_pointer_has_gone_over_where_it_meets_the_next_one() {
+    let mut face = Face::new(
+        Tray {
+            smalls: vec!["Steam", "Boxes", "Keys"],
+        },
+        &Settings::default(),
+        Desk::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let now = Instant::now();
+
+    face.raises_menus = true;
+    face.fits(
+        Extent {
+            width: SCREEN.0,
+            height: THICK,
+            is_see_through: false,
+            states: States {
+                is_full_screen: true,
+                ..States::default()
+            },
+            ..face.extent
+        },
+        None,
+    );
+    face.settle(now);
+
+    let signs: Vec<Rect> = face
+        .page
+        .targets
+        .iter()
+        .filter(|target| target.told.is_some())
+        .map(|target| target.rect)
+        .collect();
+    let (first, second) = (signs[0], signs[1]);
+
+    let mut lit_at = |x: f32| {
+        for target in &mut face.page.targets {
+            if target.rect == second {
+                target.rect.x -= 2.0;
+                target.rect.width += 2.0;
+            }
+        }
+
+        face.point(
+            Pointed::Moved {
+                x: f64::from(x),
+                y: f64::from(first.y + first.height / 2.0),
+            },
+            now,
+        );
+
+        let is_anew = face.is_stale;
+
+        face.settle(now);
+        is_anew
+    };
+
+    assert!(lit_at(first.x + 4.0));
+    assert!(!lit_at(first.x + 6.0));
+    assert!(lit_at(second.x - 1.0));
+    assert!(lit_at(second.x + 4.0));
+    assert!(!lit_at(second.x + 6.0));
 }

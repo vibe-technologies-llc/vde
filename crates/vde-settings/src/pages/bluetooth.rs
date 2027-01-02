@@ -300,7 +300,7 @@ fn charge_shown(name: &'static str, about: String, share: u8) -> Element<Message
                 wear.accent
             };
 
-            on.fill(track, track_at_rest(raised, &wear), tall / 2.0);
+            on.rail(track, track_at_rest(raised, &wear));
             on.fill(full, ink, tall / 2.0);
         }),
     })

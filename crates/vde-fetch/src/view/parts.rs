@@ -367,7 +367,7 @@ pub fn draw_a_rail(share: f32, cell: Rect, ink: Rgb, on: &mut Sketch<'_>) {
         ..rail
     };
 
-    on.fill(rail, ground, tall / 2.0);
+    on.rail(rail, ground);
 
     if filled.width > 0.0 {
         on.fill(filled, ink, (tall / 2.0).min(filled.width / 2.0));

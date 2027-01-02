@@ -132,12 +132,15 @@ impl Wear {
     }
 
     pub fn of(theme: impl Into<Theme>) -> Self {
+        const LINE_IN_SATIN: f32 = 0.11;
+
         let theme = &theme.into();
         let contrasts = if theme.is_in_high_contrast() {
             Contrasts::HIGH
         } else {
             Contrasts::USUAL
         };
+        let is_satin = theme.is_satin && !theme.is_in_high_contrast();
         let toward_text = |share: f32| mixed(theme.background, theme.foreground, share);
 
         let bar = toward_text(contrasts.bar);
@@ -168,7 +171,11 @@ impl Wear {
             bar,
             raised,
             lifted,
-            line: toward_text(contrasts.line),
+            line: toward_text(if is_satin {
+                LINE_IN_SATIN
+            } else {
+                contrasts.line
+            }),
             off: legible(toward_text(0.3), raised, contrasts.off),
             text,
             faint: ink(toward_text(contrasts.faint)),
@@ -182,7 +189,7 @@ impl Wear {
             success: ink(theme.success),
             info,
             is_in_high_contrast: theme.is_in_high_contrast(),
-            is_satin: theme.is_satin && !theme.is_in_high_contrast(),
+            is_satin,
         }
     }
 }

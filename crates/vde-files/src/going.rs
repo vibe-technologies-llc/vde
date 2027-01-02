@@ -332,7 +332,7 @@ fn draw_a_bar(share: f32, rect: Rect, on: &mut Sketch<'_>) {
     let track = rect.centered(rect.width, thick);
     let (ground, accent) = (on.wear.line, on.wear.accent);
 
-    on.fill(track, ground, thick / 2.0);
+    on.rail(track, ground);
     on.fill(
         Rect {
             width: (track.width * share).max(thick),

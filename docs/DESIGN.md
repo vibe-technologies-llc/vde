@@ -78,15 +78,19 @@ be legible over white and over black, and look finished with glass turned off (S
 
 ### Satin
 
-Settings → Appearance has "Satin look", off by default. It changes light and nothing else: the same colors, lengths, words and movements. Light falls softly from above.
+Settings → Appearance has "Satin look", off by default. It changes light and nothing else: the same colors, lengths, words and movements. What one types in, and every groove, is pressed
+into the surface. What one presses stands on it, and goes in while it is held.
 
-- It is never drawn by hand. `Sketch::finished` gives every ground the finish of its color (`Wear::finish_of` in `vde-theme/src/satin.rs`): bars and sidebars,
-  raised cards and buttons, what is chosen in the accent, what is bright. A field one types in is `Sketch::sunk`, darker at its top. Words, pictures and icons stay flat.
-- Windows, sidebars, the taskbar and panels are nearly even: a trace lighter at the top, gone after 130 px. Pages are even. Large grounds never show a gradient one notices.
-- A card, row or button shines over its own height. Its rim of light is one pixel wide and runs around the whole edge, brightest at the top and a quarter of that at the
-  bottom, so that it never ends in a corner.
-- The lower end is the color of the flat look, so what is raised stands out from what lies behind it as much as before, and what is written is legible on both ends.
-- In high contrast nothing shines. In the flat look nothing of it is computed.
+- It is never drawn by hand. `Sketch::finished` gives every ground the finish of its color (`Wear::finish_of` in `vde-theme/src/satin.rs`). Where the color does not tell what a thing is,
+  the shared part says it: `Sketch::sunk` for a field, `Sketch::rail` for the groove of a slider or progress, `Sketch::piece` with a `Piece` for a knob, a track or a tile.
+- All of it is one box in one pass of the shader: a fill from `top` to `low`, a rim of one pixel all the way around that goes evenly from its upper to its lower strength, a shadow within or
+  below. The numbers of every piece stand in `satin.rs` in full strength; `STRENGTH` takes 60 % of them.
+- Windows, sidebars, the taskbar and panels are nearly even: a trace lighter at the top, gone after 130 px. Pages are even. A button taller than 64 is a card. Large grounds never show a
+  gradient one notices.
+- A row that is only pointed at stays flat. A list must not become a wall of buttons.
+- Knobs are light in both themes. An empty check box keeps a thin outline, as it would be lost in the dark.
+- Outlines of windows and pages are 11 % text instead of 16. No glow, no shadow around words or icons, no gloss with an edge across the middle.
+- In high contrast nothing has depth. In the flat look nothing of it is computed.
 
 ## Letters
 
@@ -167,7 +171,7 @@ holds words takes its height from `Measure::letters` or is a least height (`Area
 up to 1.5, quick settings and a sidebar nobody resized up to 1.3. What scrolls is cut off inside the round corners of its card, never over them.
 
 **The taskbar** is 44 thick, 36 when slim and 60 when large. An app is its icon alone, in the middle of a tile as wide as it is high less 4; the one that is used is a ground of its own with the title of
-its window (216 wide), which unfolds where it is. Nothing glides from one app to another. A dot says that an app is open, a number how many windows it has, a badge in `accent` how
+its window (216 wide), which unfolds where it is. Nothing glides from one app to another. A dot says that an app is open, a line of 14 in `accent` in its place which one is used, a number how many windows it has, a badge in `accent` how
 much is new. What is told in words, signs and figures stands to the right, in this order: what takes long as a curve of how fast it goes, what plays, the arrow with what runs in the
 background, the keyboard, the clipboard, the signs that open quick settings, the desktops as small maps of their windows, and the clock with the number of what was missed. Whatever has nothing to say is not there.
 

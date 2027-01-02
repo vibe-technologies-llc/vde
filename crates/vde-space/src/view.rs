@@ -552,7 +552,6 @@ fn head(app: &SpaceApp) -> View {
 
     let trail = Element::Trail(Box::new(Path {
         parents: parents(app),
-        parents_as: Size::Large,
         leads_to_others: true,
         name: app.name_of_the_folder(),
         about: if app.is_narrow() {

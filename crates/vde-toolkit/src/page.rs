@@ -1053,7 +1053,18 @@ impl<M: Clone + 'static> Page<M> {
     pub fn at(&self, x: f32, y: f32) -> Option<&Target<M>> {
         self.targets
             .iter()
-            .rfind(|target| self.view_of(target).holds(x, y) && target.rect.holds(x, y))
+            .rfind(|target| self.is_at(target, (x, y)))
+    }
+
+    pub fn count_at(&self, x: f32, y: f32) -> usize {
+        self.targets
+            .iter()
+            .filter(|target| self.is_at(target, (x, y)))
+            .count()
+    }
+
+    fn is_at(&self, target: &Target<M>, (x, y): (f32, f32)) -> bool {
+        target.rect.holds(x, y) && self.view_of(target).holds(x, y)
     }
 
     pub fn hint_at(&self, x: f32, y: f32) -> Option<&Hint> {
@@ -2048,7 +2059,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 };
                 let (off, accent) = (self.on.wear.off, self.on.wear.accent);
 
-                self.on.fill(track, off, tall / 2.0);
+                self.on.rail(track, off);
 
                 if *share > 0.0 {
                     self.on.fill(full, accent, tall / 2.0);
@@ -2374,7 +2385,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on
             .glow(("lit", who), rect, over, radius, touch != Touch::Rest);
-        self.press(who, rect, over, radius, touch == Touch::Held);
+        self.press(who, rect, (rest, over), radius, touch == Touch::Held);
         self.outline_if_marked(who, rect, radius);
 
         match touch {
@@ -3330,11 +3341,23 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn press(&mut self, who: u64, rect: Rect, over: Rgb, radius: f32, is_held: bool) {
-        let colour = self.pushed(over);
+    fn press(
+        &mut self,
+        who: u64,
+        rect: Rect,
+        (rest, over): (Rgb, Rgb),
+        radius: f32,
+        is_held: bool,
+    ) {
+        let tint = self.on.tint_held(rest, self.pushed(over));
 
-        self.on
-            .glow(("pressed", who), rect, colour, radius, is_held);
+        self.on.moving(Moving::Glow {
+            who: named(("pressed", who)),
+            rect,
+            tint,
+            radius,
+            is_on: is_held,
+        });
     }
 
     fn draw_a_sign_that_answers(
@@ -4130,13 +4153,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             radius,
             touch != Touch::Rest,
         );
-        self.on.glow(
-            ("pressed part", who, place),
-            part,
-            pushed,
+
+        let tint = self.on.tint_held(rest, pushed);
+
+        self.on.moving(Moving::Glow {
+            who: named(("pressed part", who, place)),
+            rect: part,
+            tint,
             radius,
-            touch == Touch::Held,
-        );
+            is_on: touch == Touch::Held,
+        });
 
         match touch {
             Touch::Rest => rest,
@@ -4516,9 +4542,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const POINTED: f32 = 0.05;
 
         let is_pointed = self.is_pointed(rect) && self.look.focused != Some(who);
-        let over = mixed(ground, self.on.wear.text, POINTED);
+        let tint = if self.on.wear.is_satin {
+            Tint::solid(self.on.wear.text).faded(POINTED)
+        } else {
+            Tint::solid(mixed(ground, self.on.wear.text, POINTED))
+        };
 
-        self.on.glow(("field", who), rect, over, radius, is_pointed);
+        self.on.moving(Moving::Glow {
+            who: named(("field", who)),
+            rect,
+            tint,
+            radius,
+            is_on: is_pointed,
+        });
     }
 
     fn draw_field_frame(
@@ -4556,6 +4592,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let is_on_what_is_raised = self.behind == wear.raised;
         let edge = if is_focused || whole.is_some() {
             Some(wear.accent_ink)
+        } else if wear.is_satin {
+            None
         } else {
             (is_on_what_is_raised
                 || self.behind == ground_of_a_card(&wear)
@@ -5637,7 +5675,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Line(_) => row(LINE),
         Element::Heads(heads) => tall_of_the_heads(heads, measure),
         Element::Crumbs(..) | Element::Tools(_) => row(CONTROL),
-        Element::Trail(_) => row(ROW).max(line_height(Size::Large, measure)),
+        Element::Trail(_) => row(ROW),
 
         Element::Setting {
             name,

@@ -3,7 +3,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use vde_core::{Picture, Rgb};
 
 use crate::{
-    Along, Coming, Entrance, Finish, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear,
+    Along, Coming, Entrance, Glider, Icon, Measure, Moving, Piece, Rect, Shape, Size, Tint, Wear,
     mixed,
 };
 
@@ -91,17 +91,41 @@ impl<'a> Sketch<'a> {
     }
 
     pub fn sunk(&mut self, rect: Rect, colour: Rgb, radius: f32) {
-        let finish = if self.wear.is_satin {
-            Finish::Sunk
+        let colour = if self.wear.is_satin {
+            self.wear.ground
         } else {
-            Finish::Flat
+            colour
         };
 
-        self.shapes.push(Shape::Fill {
-            rect,
-            tint: Tint::solid(colour).finished(finish),
-            radius,
-        });
+        self.piece(rect, Piece::Sunk, colour, radius);
+    }
+
+    pub fn piece(&mut self, rect: Rect, piece: Piece, colour: Rgb, radius: f32) {
+        let tint = self.tint_as(piece, colour);
+
+        self.shapes.push(Shape::Fill { rect, tint, radius });
+    }
+
+    pub fn rail(&mut self, rect: Rect, colour: Rgb) {
+        let rect = if self.wear.is_satin {
+            rect.inset(-self.of(1.0))
+        } else {
+            rect
+        };
+
+        self.sunk(rect, colour, rect.height / 2.0);
+    }
+
+    pub fn tint_as(&self, piece: Piece, colour: Rgb) -> Tint {
+        Tint::solid(colour).finished(self.wear.finish_as(piece))
+    }
+
+    pub fn tint_held(&self, rest: Rgb, pushed: Rgb) -> Tint {
+        if self.wear.finish_of(rest).is_raised() {
+            self.tint_as(Piece::Held, rest)
+        } else {
+            Tint::solid(pushed)
+        }
     }
 
     pub fn finished(mut self) -> Vec<Shape> {

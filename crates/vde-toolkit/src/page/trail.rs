@@ -8,13 +8,11 @@ use crate::{
 
 const AROUND: f32 = 5.0;
 const APART: f32 = 14.0;
-const APART_WHEN_LARGE: f32 = 26.0;
 const BEFORE_THE_ARROW: f32 = 5.0;
 const ARROW: f32 = 14.0;
 const BEFORE_WHAT_IS_TOLD: f32 = 12.0;
 const KEPT_FOR_WHAT_IS_TOLD: f32 = 120.0;
 const MOST_PARENTS: usize = 2;
-const LOWER_THAN_THE_NAME: f32 = 2.0;
 const LEFT_OUT: &str = "…";
 
 struct Steps {
@@ -27,16 +25,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_trail(&mut self, trail: &Trail<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let around = self.on.of(AROUND);
-        let wide_as = |size, is_bold, text: &str| {
-            self.on.measure.width_as(size, is_bold, text).ceil() + 2.0 * around
+        let wide_as = |is_bold, text: &str| {
+            self.on.measure.width_as(Size::Plain, is_bold, text).ceil() + 2.0 * around
         };
 
-        let name_wide = wide_as(Size::Large, true, &trail.name);
+        let name_wide = wide_as(true, &trail.name);
         let told = if trail.about.is_empty() {
             0.0
         } else {
-            wide_as(Size::Plain, false, &trail.about) - 2.0 * around
-                + self.on.of(BEFORE_WHAT_IS_TOLD)
+            wide_as(false, &trail.about) - 2.0 * around + self.on.of(BEFORE_WHAT_IS_TOLD)
         };
         let kept = if trail.leads_to_others || trail.about.is_empty() {
             told
@@ -49,20 +46,17 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         } else {
             0.0
         };
-        let steps = self.steps_shown(
-            (&trail.parents, trail.parents_as),
-            rect.width - name_wide - arrow - kept,
-        );
+        let steps = self.steps_shown(&trail.parents, rect.width - name_wide - arrow - kept);
         let mut left = rect.x - around;
 
         if steps.is_cut {
             let hidden = steps.first.saturating_sub(1);
 
             left = self.draw_a_parent(
-                (LEFT_OUT, trail.parents_as, &trail.parents[hidden]),
+                (LEFT_OUT, &trail.parents[hidden]),
                 Rect {
                     x: left,
-                    width: wide_of_what_is_left_out(self, trail.parents_as, around),
+                    width: wide_of_what_is_left_out(self, around),
                     ..rect
                 },
                 named((who, "step", hidden)),
@@ -71,7 +65,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         for (place, parent) in trail.parents.iter().enumerate().skip(steps.first) {
             left = self.draw_a_parent(
-                (&parent.text, trail.parents_as, parent),
+                (&parent.text, parent),
                 Rect {
                     x: left,
                     width: steps.wides[place],
@@ -107,17 +101,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             around,
         );
 
-        self.on.left(
-            words,
-            &trail.name,
-            Ink::of(wear.text, behind).sized(Size::Large).bold(),
-        );
+        self.on
+            .left(words, &trail.name, Ink::of(wear.text, behind).bold());
 
         if trail.leads_to_others {
             let at = Rect {
                 x: words.right() + around + self.on.of(BEFORE_THE_ARROW),
                 width: self.on.of(ARROW),
-                ..self.lower(name)
+                ..name
             };
 
             self.on
@@ -135,31 +126,30 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let x = name.right() + self.on.of(BEFORE_WHAT_IS_TOLD) - after;
 
             self.on.left(
-                self.lower(Rect {
+                Rect {
                     x,
                     width: (rect.right() - x).max(0.0),
                     ..rect
-                }),
+                },
                 &trail.about,
                 Ink::of(self.colour_of(trail.about_tone), self.behind),
             );
         }
     }
 
-    fn lower(&self, rect: Rect) -> Rect {
-        Rect {
-            y: rect.y + self.on.of(LOWER_THAN_THE_NAME).round(),
-            ..rect
-        }
-    }
-
-    fn steps_shown(&self, (parents, size): (&[Crumb<M>], Size), room: f32) -> Steps {
+    fn steps_shown(&self, parents: &[Crumb<M>], room: f32) -> Steps {
         let around = self.on.of(AROUND);
-        let apart = self.on.of(apart_as(size));
+        let apart = self.on.of(APART);
 
         let wides: Vec<f32> = parents
             .iter()
-            .map(|parent| self.on.measure.width_as(size, false, &parent.text).ceil() + 2.0 * around)
+            .map(|parent| {
+                self.on
+                    .measure
+                    .width_as(Size::Plain, false, &parent.text)
+                    .ceil()
+                    + 2.0 * around
+            })
             .collect();
         let whole: f32 = wides.iter().map(|wide| wide + apart).sum();
 
@@ -171,7 +161,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
         }
 
-        let cut = wide_of_what_is_left_out(self, size, around) + apart;
+        let cut = wide_of_what_is_left_out(self, around) + apart;
         let mut left = room - cut;
         let mut first = parents.len();
 
@@ -188,27 +178,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_a_parent(
-        &mut self,
-        (text, size, step): (&str, Size, &Crumb<M>),
-        rect: Rect,
-        who: u64,
-    ) -> f32 {
+    fn draw_a_parent(&mut self, (text, step): (&str, &Crumb<M>), rect: Rect, who: u64) -> f32 {
         const SIGN: f32 = 9.0;
-        const SIGN_WHEN_LARGE: f32 = 14.0;
 
         let wear = *self.on.wear;
         let around = self.on.of(AROUND);
-        let apart = self.on.of(apart_as(size));
-        let (lower, sign) = if size == Size::Large {
-            (rect, SIGN_WHEN_LARGE)
-        } else {
-            (self.lower(rect), SIGN)
-        };
+        let apart = self.on.of(APART);
 
-        let pressed = lower.centered(
+        let pressed = rect.centered(
             rect.width,
-            (self.on.measure.letters(size).height + around).max(self.on.of(24.0)),
+            (self.on.measure.letters(Size::Plain).height + around).max(self.on.of(24.0)),
         );
         let behind = self.light(
             who,
@@ -223,18 +202,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             wear.faint
         };
 
-        self.on.left(
-            within(lower, around),
-            text,
-            Ink::of(ink, behind).sized(size),
-        );
+        self.on
+            .left(within(rect, around), text, Ink::of(ink, behind));
         self.on.icon_within(
             Rect {
                 x: rect.right(),
                 width: apart,
-                ..self.lower(rect)
+                ..rect
             },
-            sign,
+            SIGN,
             Icon::Right,
             wear.faint,
             self.behind,
@@ -251,19 +227,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 }
 
-fn wide_of_what_is_left_out<M: Clone + 'static>(
-    pen: &Pen<'_, '_, M>,
-    size: Size,
-    around: f32,
-) -> f32 {
-    pen.on.measure.width_as(size, false, LEFT_OUT).ceil() + 2.0 * around
-}
-
-const fn apart_as(size: Size) -> f32 {
-    match size {
-        Size::Large => APART_WHEN_LARGE,
-        _ => APART,
-    }
+fn wide_of_what_is_left_out<M: Clone + 'static>(pen: &Pen<'_, '_, M>, around: f32) -> f32 {
+    pen.on.measure.width_as(Size::Plain, false, LEFT_OUT).ceil() + 2.0 * around
 }
 
 fn within(rect: Rect, around: f32) -> Rect {
@@ -277,7 +242,7 @@ fn within(rect: Rect, around: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use vde_config::Settings;
-    use vde_widgets::{Icon, Measure, Shape, Size};
+    use vde_widgets::{Icon, Measure, Shape};
 
     use crate::{App, Crumb, Desk, Element, Offscreen, Tone, Trail};
 
@@ -305,7 +270,6 @@ mod tests {
                         menu: None,
                     })
                     .collect(),
-                parents_as: Size::Large,
                 leads_to_others: self.leads_to_others,
                 name: "Videos".to_owned(),
                 about: "118 GB".to_owned(),

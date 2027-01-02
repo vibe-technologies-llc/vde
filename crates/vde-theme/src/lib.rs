@@ -16,7 +16,7 @@ pub use crate::{
     hue::Hue,
     oklch::Oklch,
     rings::blended,
-    satin::{Finish, Gloss},
+    satin::{Depth, Falling, Finish, Piece, Relief, falling_on},
     theme::{Appearance, Theme},
     wear::{TINTED, Wear, contrast, legible, luminance, mixed},
 };

@@ -105,6 +105,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const CORNER: f32 = 5.0;
         const OUTLINE: f32 = 1.5;
         const SIGN: f32 = 11.0;
+        const SEEN_IN_SATIN: f32 = 0.6;
 
         let wear = *self.on.wear;
         let side = self.on.of(SIDE);
@@ -126,7 +127,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         if !is_filled {
             let outline = if can_be_pressed { wear.faint } else { wear.dim };
 
-            self.on.border(at, outline, corner, self.on.of(OUTLINE));
+            if wear.is_satin {
+                let edge = mixed(behind, outline, SEEN_IN_SATIN);
+
+                self.on.sunk(at, outline, corner);
+                self.on.border(at, edge, corner, self.on.thin());
+            } else {
+                self.on.border(at, outline, corner, self.on.of(OUTLINE));
+            }
         }
 
         self.on
