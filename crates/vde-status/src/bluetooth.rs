@@ -1,3 +1,5 @@
+mod faults;
+
 use std::{
     collections::HashMap,
     fmt,
@@ -19,7 +21,9 @@ use zbus::{
     interface, message::Type,
 };
 
+pub use crate::bluetooth::faults::{AdapterFault, PeerFault};
 use crate::{
+    bluetooth::faults::{Step, is_blocked, is_paired_already},
     buds::{PROFILE_AT, Profile, Wearables},
     patience::Patience,
     radio,
@@ -98,7 +102,8 @@ pub enum Told {
     State(Option<Bluetooth>),
     Asked(Question),
     AskedNoMore,
-    Failed(String),
+    Failed(AdapterFault),
+    Ended(Peer, Option<PeerFault>),
 }
 
 #[derive(Clone, Debug)]
@@ -519,6 +524,10 @@ impl Peer {
 
         Some(address.replace('_', ":"))
     }
+
+    pub fn is_the_same(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
 }
 
 impl Radio {
@@ -762,8 +771,15 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
                     let (wearables, told) = (wearables.clone(), Arc::clone(told));
 
                     thread::spawn(move || {
-                        if wearables.choose(&peer.path, mode).is_err() {
-                            told(Told::Failed(words::did_not_work().to_owned()));
+                        if let Err(why) = wearables.choose(&peer.path, mode) {
+                            eprintln!("vde-status: the listening mode was not set: {why}");
+
+                            let name = peer.name.clone();
+
+                            told(Told::Ended(
+                                peer,
+                                Some(PeerFault::ListeningModeNotSet { name }),
+                            ));
                         }
                     });
                 }
@@ -773,8 +789,8 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
                     let adapter = state.adapter.clone();
 
                     thread::spawn(move || {
-                        if let Err(error) = block_on(ask.done(&connection, &adapter)) {
-                            told(Told::Failed(why(&error)));
+                        if let Some(ended) = block_on(ask.done(&connection, &adapter)) {
+                            told(ended);
                         }
                     });
                 }
@@ -795,6 +811,7 @@ async fn register(connection: &Connection, is_default: bool) -> zbus::Result<()>
             &(&agent, "KeyboardDisplay"),
         )
         .await
+        .map(|_| ())
         .or_else(already)?;
 
     if is_default {
@@ -813,77 +830,173 @@ async fn register(connection: &Connection, is_default: bool) -> zbus::Result<()>
 }
 
 impl Ask {
-    async fn done(self, connection: &Connection, adapter: &OwnedObjectPath) -> zbus::Result<()> {
-        let on_the_adapter = async |method: &str| {
-            connection
-                .call_method(Some(BLUEZ), adapter, Some(ADAPTER), method, &())
-                .await
-        };
-        let on = async |peer: &Peer, method: &str| {
-            connection
-                .call_method(Some(BLUEZ), &peer.path, Some(DEVICE), method, &())
-                .await
-        };
-
+    async fn done(self, connection: &Connection, adapter: &OwnedObjectPath) -> Option<Told> {
         match self {
             Self::Turn(is_on) => {
-                const UNTIL_IT_WAKES: Duration = Duration::from_millis(100);
-                const TRIES: usize = 15;
+                let error = turned(connection, adapter, is_on).await.err()?;
 
-                let was_let_go = is_on && radio::lets_bluetooth_go();
-                let turn = || put(connection, adapter, (ADAPTER, "Powered"), is_on);
-
-                for _ in 1..TRIES {
-                    match turn().await {
-                        Err(error) if was_let_go && is_blocked(&error) => {
-                            thread::sleep(UNTIL_IT_WAKES);
-                        }
-
-                        turned => return turned,
-                    }
-                }
-
-                turn().await?;
+                logged("turning", &error);
+                AdapterFault::of_turning(&error, is_on).map(Told::Failed)
             }
 
             Self::Look(true) => {
-                on_the_adapter("StartDiscovery").await.or_else(already)?;
+                let error = on_the_adapter(connection, adapter, "StartDiscovery", &())
+                    .await
+                    .err()?;
+
+                logged("searching", &error);
+                AdapterFault::of_searching(&error).map(Told::Failed)
             }
 
             Self::Look(false) => {
-                let _ = on_the_adapter("StopDiscovery").await;
+                let _ = on_the_adapter(connection, adapter, "StopDiscovery", &()).await;
+
+                None
             }
 
-            Self::Join(peer) => {
-                if !peer.is_known {
-                    on(&peer, "Pair").await?;
-                    put(connection, &peer.path, (DEVICE, "Trusted"), true).await?;
-                }
+            Self::Join(mut peer) => {
+                let (step, error) = joined(connection, &peer).await.err()?;
 
-                on(&peer, "Connect").await?;
+                logged("connecting", &error);
+
+                let fault = PeerFault::of_joining(&error, step, &peer.name);
+
+                peer.is_joined = match fault {
+                    Some(_) => is_joined_after_all(connection, &peer, step).await,
+                    None => is_joined(connection, &peer).await,
+                };
+
+                let fault = fault.filter(|_| !peer.is_joined);
+
+                Some(Told::Ended(peer, fault))
             }
 
             Self::Leave(peer) => {
-                on(&peer, "Disconnect").await?;
+                let error = on_the_peer(connection, &peer, "Disconnect").await.err()?;
+
+                logged("disconnecting", &error);
+
+                let fault = PeerFault::of_leaving(&error, &peer.name);
+
+                Some(Told::Ended(peer, fault))
             }
 
             Self::Forget(peer) => {
-                connection
-                    .call_method(
-                        Some(BLUEZ),
-                        adapter,
-                        Some(ADAPTER),
-                        "RemoveDevice",
-                        &(&peer.path,),
-                    )
-                    .await?;
+                let error = on_the_adapter(connection, adapter, "RemoveDevice", &(&peer.path,))
+                    .await
+                    .err()?;
+
+                logged("forgetting", &error);
+
+                let fault = PeerFault::of_forgetting(&error, &peer.name);
+
+                Some(Told::Ended(peer, fault))
             }
 
-            Self::Hear(..) | Self::Worn | Self::Changed | Self::OwnerChanged | Self::Lost => {}
+            Self::Hear(..) | Self::Worn | Self::Changed | Self::OwnerChanged | Self::Lost => None,
+        }
+    }
+}
+
+fn logged(what: &str, error: &zbus::Error) {
+    eprintln!("vde-status: {what} over Bluetooth did not work: {error}");
+}
+
+async fn on_the_adapter<B: serde::Serialize + zbus::Type>(
+    connection: &Connection,
+    adapter: &OwnedObjectPath,
+    method: &str,
+    body: &B,
+) -> zbus::Result<()> {
+    connection
+        .call_method(Some(BLUEZ), adapter, Some(ADAPTER), method, body)
+        .await
+        .map(|_| ())
+}
+
+async fn on_the_peer(connection: &Connection, peer: &Peer, method: &str) -> zbus::Result<()> {
+    connection
+        .call_method(Some(BLUEZ), &peer.path, Some(DEVICE), method, &())
+        .await
+        .map(|_| ())
+}
+
+async fn turned(
+    connection: &Connection,
+    adapter: &OwnedObjectPath,
+    is_on: bool,
+) -> zbus::Result<()> {
+    const UNTIL_IT_WAKES: Duration = Duration::from_millis(100);
+    const TRIES: usize = 15;
+
+    let was_let_go = is_on && radio::lets_bluetooth_go();
+    let turn = || put(connection, adapter, (ADAPTER, "Powered"), is_on);
+
+    for _ in 1..TRIES {
+        match turn().await {
+            Err(error) if was_let_go && is_blocked(&error) => thread::sleep(UNTIL_IT_WAKES),
+            turned => return turned,
+        }
+    }
+
+    turn().await
+}
+
+async fn joined(connection: &Connection, peer: &Peer) -> Result<(), (Step, zbus::Error)> {
+    if !peer.is_known {
+        let of_pairing = |error| (Step::Pair, error);
+
+        on_the_peer(connection, peer, "Pair")
+            .await
+            .or_else(|error| is_paired_already(&error).then_some(()).ok_or(error))
+            .map_err(of_pairing)?;
+        put(connection, &peer.path, (DEVICE, "Trusted"), true)
+            .await
+            .map_err(of_pairing)?;
+    }
+
+    on_the_peer(connection, peer, "Connect")
+        .await
+        .map_err(|error| (Step::Connect, error))
+}
+
+async fn is_joined(connection: &Connection, peer: &Peer) -> bool {
+    let told = connection
+        .call_method(
+            Some(BLUEZ),
+            &peer.path,
+            Some(PROPERTIES),
+            "Get",
+            &(DEVICE, "Connected"),
+        )
+        .await;
+
+    told.ok()
+        .and_then(|told| {
+            told.body()
+                .deserialize::<Variant<'_>>()
+                .ok()?
+                .try_into()
+                .ok()
+        })
+        .unwrap_or(false)
+}
+
+async fn is_joined_after_all(connection: &Connection, peer: &Peer, step: Step) -> bool {
+    const BETWEEN: Duration = Duration::from_millis(200);
+    const LOOKS: usize = 15;
+
+    let settles_at = step == Step::Connect;
+
+    for _ in 1..LOOKS {
+        if is_joined(connection, peer).await == settles_at {
+            return settles_at;
         }
 
-        Ok(())
+        thread::sleep(BETWEEN);
     }
+
+    is_joined(connection, peer).await
 }
 
 fn device_name(about: &Said) -> Option<String> {
@@ -938,46 +1051,19 @@ fn bluetooth_uuid(uuid: &str) -> Option<u16> {
     u16::from_str_radix(&head[4..], 16).ok()
 }
 
-fn already(error: zbus::Error) -> zbus::Result<zbus::Message> {
+fn already(error: zbus::Error) -> zbus::Result<()> {
     match error {
-        zbus::Error::MethodError(name, _, message)
+        zbus::Error::MethodError(name, ..)
             if matches!(
                 name.as_str(),
                 "org.bluez.Error.AlreadyExists" | "org.bluez.Error.InProgress"
             ) =>
         {
-            Ok(message)
+            Ok(())
         }
 
         error => Err(error),
     }
-}
-
-fn why(error: &zbus::Error) -> String {
-    let zbus::Error::MethodError(name, said, _) = error else {
-        return words::bluetooth_unreached().to_owned();
-    };
-
-    match name.rsplit('.').next().unwrap_or_default() {
-        "AuthenticationFailed" | "AuthenticationRejected" | "AuthenticationCanceled" => {
-            words::bluetooth_not_agreed().to_owned()
-        }
-
-        "ConnectionAttemptFailed" | "AuthenticationTimeout" | "NotAvailable" => {
-            words::bluetooth_no_answer().to_owned()
-        }
-
-        _ if is_blocked(error) => words::bluetooth_blocked().to_owned(),
-
-        _ => match said.as_deref().map(str::trim) {
-            Some(said) if !said.is_empty() => said.to_owned(),
-            _ => words::did_not_work().to_owned(),
-        },
-    }
-}
-
-fn is_blocked(error: &zbus::Error) -> bool {
-    matches!(error, zbus::Error::MethodError(_, Some(said), _) if said.contains("rfkill"))
 }
 
 async fn put(
@@ -1040,7 +1126,11 @@ mod tests {
     use std::{
         collections::HashMap,
         os::{fd::OwnedFd, unix::net::UnixStream},
-        sync::{Arc, mpsc::channel},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc::channel,
+        },
         thread,
         time::{Duration, Instant},
     };
@@ -1054,7 +1144,7 @@ mod tests {
 
     use super::{
         ADAPTER, AGENT_AT, Agent, Answer, Ask, Asking, BATTERY, BLUEZ, Bluetooth, DEVICE, Names,
-        Objects, Patience, Peer, Said, Sort, Told, follow, service_name,
+        Objects, Patience, Peer, PeerFault, Said, Sort, Told, follow, service_name,
     };
     use crate::{
         buds::{Lines, PROFILE_AT, Profile, Wearables, stand_in::Worn},
@@ -1064,6 +1154,7 @@ mod tests {
     const PHONE: &str = "/org/bluez/hci0/dev_1";
     const OTHER_DEVICE: &str = "/org/bluez/hci0/dev_2";
     const HEADPHONES: &str = "/org/bluez/hci0/dev_AC_12_2F_6B_00_01";
+    const SPEAKER: &str = "/org/bluez/hci0/dev_AC_12_2F_6B_00_09";
     const AGENT: &str = "org.bluez.Agent1";
 
     fn path(path: &str) -> OwnedObjectPath {
@@ -1799,5 +1890,89 @@ mod tests {
         asks.send(Ask::Lost).unwrap();
 
         assert!(runner.join().unwrap());
+    }
+
+    struct PretendSpeaker {
+        connects_at_look: usize,
+        looks: AtomicUsize,
+    }
+
+    #[derive(Debug, zbus::DBusError)]
+    #[zbus(prefix = "org.bluez.Error")]
+    enum BluezSays {
+        #[zbus(error)]
+        ZBus(zbus::Error),
+        Failed(String),
+        AuthenticationFailed(String),
+    }
+
+    #[interface(name = "org.bluez.Device1")]
+    impl PretendSpeaker {
+        fn pair(&self) -> Result<(), BluezSays> {
+            Err(BluezSays::AuthenticationFailed(
+                "Authentication Failed".to_owned(),
+            ))
+        }
+
+        fn connect(&self) -> Result<(), BluezSays> {
+            Err(BluezSays::Failed("br-connection-create-socket".to_owned()))
+        }
+
+        #[zbus(property)]
+        fn connected(&self) -> bool {
+            self.looks.fetch_add(1, Ordering::Relaxed) + 1 >= self.connects_at_look
+        }
+    }
+
+    fn ended(connects_at_look: usize, is_known: bool) -> (Peer, Option<PeerFault>) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+
+        let server = thread::spawn(move || {
+            let served = Builder::unix_stream(theirs)
+                .server(Guid::generate())
+                .p2p()
+                .serve_at(
+                    SPEAKER,
+                    PretendSpeaker {
+                        connects_at_look,
+                        looks: AtomicUsize::new(0),
+                    },
+                );
+
+            block_on(served.build()).unwrap()
+        });
+        let client = block_on(Builder::unix_stream(ours).p2p().build()).unwrap();
+        let _server = server.join().unwrap();
+        let mut speaker = Peer::unknown("Speaker", Sort::Headphones, "AC:12:2F:6B:00:09");
+
+        speaker.is_known = is_known;
+
+        let ask = Ask::Join(speaker);
+
+        match block_on(ask.done(&client, &path("/org/bluez/hci0"))) {
+            Some(Told::Ended(peer, fault)) => (peer, fault),
+            other => panic!("nothing was told of the end: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_attempt_that_failed_is_not_told_if_the_device_is_connected_a_moment_later() {
+        let (peer, fault) = ended(3, true);
+
+        assert!(peer.is_joined);
+        assert_eq!(fault, None);
+    }
+
+    #[test]
+    fn an_attempt_that_failed_is_told_once_the_device_stays_away() {
+        let name = || "Speaker".to_owned();
+        let (peer, fault) = ended(usize::MAX, true);
+
+        assert!(!peer.is_joined);
+        assert_eq!(fault, Some(PeerFault::AdapterFailed { name: name() }));
+
+        let (_, fault) = ended(usize::MAX, false);
+
+        assert_eq!(fault, Some(PeerFault::PairingFailed { name: name() }));
     }
 }

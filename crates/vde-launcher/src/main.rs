@@ -170,7 +170,7 @@ impl Launcher {
                     let (failed, failure) = channel();
 
                     leaving.begin(move |why| {
-                        let _ = failed.send(why);
+                        let _ = failed.send(why.to_string());
                     });
                     failure.recv().ok()
                 },

@@ -18,6 +18,7 @@ use zbus::{Connection, MatchRule, OwnedObjectPath, Variant, block_on, message::T
 
 use crate::{
     patience::Patience,
+    refusal::Refusal,
     said::{Said, taken},
     signals::heard,
     words,
@@ -64,9 +65,35 @@ pub enum OfADrive {
     All(Vec<Drive>),
     Opened(PathBuf),
     LetGo(Drive),
-    Stays(Drive, String),
-    Failed(String),
+    Stays(Drive, Option<DriveFault>),
+    Failed(DriveFault),
     Lost,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DriveFault {
+    #[error("{}", words::drives_unreached())]
+    Unreached,
+    #[error("{}", words::drive_not_allowed())]
+    NotAllowed,
+    #[error("{}", words::drive_busy())]
+    Busy,
+    #[error("{}", words::drive_wrong_password())]
+    WrongPassword,
+    #[error("{}", words::drive_not_opened(name))]
+    NotOpened { name: String },
+    #[error("{}", words::drive_not_ejected(name))]
+    NotEjected { name: String },
+    #[error("{}", words::drive_not_renamed(name))]
+    NotRenamed { name: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Open,
+    Unlock,
+    Eject,
+    Rename,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -446,9 +473,9 @@ fn follow<T: Fn(OfADrive) -> bool + Send + Sync + 'static>(
                     let (connection, told) = (connection.clone(), Arc::clone(told));
 
                     thread::spawn(move || {
-                        let done = block_on(ask.done(&connection));
-
-                        told(done.unwrap_or_else(|error| OfADrive::Failed(why(&error))))
+                        if let Some(done) = block_on(ask.done(&connection)) {
+                            told(done);
+                        }
                     });
                 }
             }
@@ -457,51 +484,108 @@ fn follow<T: Fn(OfADrive) -> bool + Send + Sync + 'static>(
 }
 
 impl Ask {
-    async fn done(self, connection: &Connection) -> zbus::Result<OfADrive> {
-        match self {
-            Self::Open(Drive { at: Some(at), .. }) => Ok(OfADrive::Opened(at)),
-            Self::Open(drive) => mounted(connection, &drive.block).await,
+    async fn done(self, connection: &Connection) -> Option<OfADrive> {
+        let (name, step, done) = match self {
+            Self::Open(Drive { at: Some(at), .. }) => return Some(OfADrive::Opened(at)),
+
+            Self::Open(drive) => {
+                let opened = mounted(connection, &drive.block).await;
+
+                (drive.called(), Step::Open, opened.map(Some))
+            }
 
             Self::Unlock(drive, secret) => {
-                let unlocked = asked_of(
-                    connection,
-                    &drive.block,
-                    (ENCRYPTED, "Unlock"),
-                    &(secret.reveal(), Options::new()),
-                )
-                .await;
+                let opened = unlocked(connection, &drive, secret).await;
 
-                drop(secret);
-
-                let open: OwnedObjectPath = unlocked?.body().deserialize()?;
-
-                mounted(connection, &open).await
+                (drive.called(), Step::Unlock, opened.map(Some))
             }
 
             Self::LetGo(drive) => {
-                let_go(connection, &drive).await?;
-                Ok(OfADrive::LetGo(drive))
+                let gone = let_go(connection, &drive).await;
+
+                (
+                    drive.called(),
+                    Step::Eject,
+                    gone.map(|()| Some(OfADrive::LetGo(drive))),
+                )
             }
 
-            Self::TakeOut(drive) => Ok(taken_out(connection, &drive).await.map_or_else(
-                |error| OfADrive::Stays(drive.clone(), why(&error)),
-                |()| OfADrive::LetGo(drive.clone()),
-            )),
+            Self::TakeOut(drive) => {
+                return Some(match taken_out(connection, &drive).await {
+                    Ok(()) => OfADrive::LetGo(drive),
+
+                    Err(error) => {
+                        let fault = DriveFault::of(&error, Step::Eject, drive.called());
+
+                        OfADrive::Stays(drive, fault)
+                    }
+                });
+            }
 
             Self::Rename(drive, label) => {
-                asked_of(
+                let renamed = asked_of(
                     connection,
                     &drive.block,
                     (FILESYSTEM, "SetLabel"),
                     &(label.as_str(), Options::new()),
                 )
-                .await?;
-                Ok(OfADrive::Failed(String::new()))
+                .await;
+
+                (drive.called(), Step::Rename, renamed.map(|_| None))
             }
 
-            Self::Changed | Self::Lost | Self::Over => Ok(OfADrive::Failed(String::new())),
-        }
+            Self::Changed | Self::Lost | Self::Over => return None,
+        };
+
+        done.unwrap_or_else(|error| DriveFault::of(&error, step, name).map(OfADrive::Failed))
     }
+}
+
+impl DriveFault {
+    fn of(error: &zbus::Error, step: Step, name: String) -> Option<Self> {
+        eprintln!("vde-status: a drive refused ({step:?}): {error}");
+
+        let refusal = Refusal::of(error).filter(|refusal| !refusal.is_of_an_absent_service());
+
+        let Some(Refusal { kind, said }) = refusal else {
+            return Some(Self::Unreached);
+        };
+        let is_wrong_password = step == Step::Unlock
+            && (said.contains("passphrase") || said.contains("Operation not permitted"));
+
+        Some(match kind.as_str() {
+            "NotAuthorizedDismissed" => return None,
+            "NotAuthorized" | "NotAuthorizedCanObtain" => Self::NotAllowed,
+            "DeviceBusy" => Self::Busy,
+            _ if is_wrong_password => Self::WrongPassword,
+
+            _ => match step {
+                Step::Open | Step::Unlock => Self::NotOpened { name },
+                Step::Eject => Self::NotEjected { name },
+                Step::Rename => Self::NotRenamed { name },
+            },
+        })
+    }
+}
+
+async fn unlocked(
+    connection: &Connection,
+    drive: &Drive,
+    secret: Secret,
+) -> zbus::Result<OfADrive> {
+    let unlocked = asked_of(
+        connection,
+        &drive.block,
+        (ENCRYPTED, "Unlock"),
+        &(secret.reveal(), Options::new()),
+    )
+    .await;
+
+    drop(secret);
+
+    let open: OwnedObjectPath = unlocked?.body().deserialize()?;
+
+    mounted(connection, &open).await
 }
 
 async fn mounted(connection: &Connection, block: &OwnedObjectPath) -> zbus::Result<OfADrive> {
@@ -606,22 +690,6 @@ async fn listen(connection: &Connection, asks: &Sender<Ask>) -> zbus::Result<()>
     .await
 }
 
-fn why(error: &zbus::Error) -> String {
-    let zbus::Error::MethodError(name, said, _) = error else {
-        return words::drives_unreached().to_owned();
-    };
-    let said = said.as_deref().unwrap_or_default().trim();
-
-    match name.rsplit('.').next().unwrap_or_default() {
-        "NotAuthorizedDismissed" => String::new(),
-        "NotAuthorized" | "NotAuthorizedCanObtain" => words::drive_not_allowed().to_owned(),
-        "DeviceBusy" => words::drive_busy().to_owned(),
-        _ if said.contains("passphrase") => words::drive_wrong_password().to_owned(),
-        _ if said.is_empty() => words::did_not_work().to_owned(),
-        _ => said.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{collections::HashMap, os::unix::net::UnixStream, path::PathBuf, sync::Arc, thread};
@@ -633,9 +701,10 @@ mod tests {
     };
 
     use super::{
-        Ask, BLOCK, DRIVE, Drive, ENCRYPTED, FILESYSTEM, Make, Objects, OfADrive, Said, Use,
-        written_and_under_way,
+        Ask, BLOCK, DRIVE, Drive, DriveFault, ENCRYPTED, FILESYSTEM, Make, Objects, OfADrive, Said,
+        Step, Use, written_and_under_way,
     };
+    use crate::refusal::tests::refused;
 
     struct PretendEncrypted;
 
@@ -723,11 +792,59 @@ mod tests {
 
         let wrong = block_on(Ask::Unlock(drive.clone(), Secret::of("wrong")).done(&client));
 
-        assert!(wrong.is_err());
+        assert_eq!(wrong, Some(OfADrive::Failed(DriveFault::WrongPassword)));
 
-        let opened = block_on(Ask::Unlock(drive, Secret::of("open sesame")).done(&client)).unwrap();
+        let opened = block_on(Ask::Unlock(drive, Secret::of("open sesame")).done(&client));
 
-        assert_eq!(opened, OfADrive::Opened(PathBuf::from("/mnt/secret")));
+        assert_eq!(opened, Some(OfADrive::Opened(PathBuf::from("/mnt/secret"))));
+    }
+
+    #[test]
+    fn what_udisks_says_of_a_drive_is_told_in_plain_words() {
+        let told = |kind: &str, said: &str, step| {
+            let error = refused(&format!("org.freedesktop.UDisks2.Error.{kind}"), said);
+
+            DriveFault::of(&error, step, "Holiday".to_owned()).map(|fault| fault.to_string())
+        };
+        let raw = "Error mounting /dev/sdb1: wrong fs type, bad option, bad superblock";
+
+        for (kind, said, step, expected) in [
+            (
+                "Failed",
+                raw,
+                Step::Open,
+                "Could not open Holiday. It may be damaged or in a format that this computer does not support.",
+            ),
+            (
+                "Failed",
+                "Failed to activate device: Operation not permitted",
+                Step::Unlock,
+                "Wrong password",
+            ),
+            (
+                "DeviceBusy",
+                "target is busy",
+                Step::Eject,
+                "The drive is still in use",
+            ),
+            (
+                "Failed",
+                raw,
+                Step::Eject,
+                "Could not eject Holiday. Try again.",
+            ),
+            (
+                "NotSupported",
+                raw,
+                Step::Rename,
+                "Could not rename Holiday. The name may be too long or not allowed on this drive.",
+            ),
+            ("NotAuthorized", raw, Step::Open, "Permission denied"),
+        ] {
+            assert_eq!(told(kind, said, step).as_deref(), Some(expected), "{kind}");
+        }
+
+        assert_eq!(told("NotAuthorizedDismissed", raw, Step::Open), None);
     }
 
     #[test]
@@ -877,8 +994,9 @@ mod tests {
             assert_eq!(drive.can_be_renamed(), is_taken, "{format} {is_mounted}");
         }
 
-        block_on(Ask::Rename(drive, "New".to_owned()).done(&client)).unwrap();
+        let renamed = block_on(Ask::Rename(drive, "New".to_owned()).done(&client));
 
+        assert_eq!(renamed, None);
         assert_eq!(*heard.lock(), "New");
     }
 

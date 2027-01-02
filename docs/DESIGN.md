@@ -545,6 +545,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - A label names the setting in a few words ("Focus delay"), and the line below it says what it does ("How long the pointer must rest on a window").
 - Only the first letter of a label is large: "Do not disturb". A label has no full stop, a sentence has one.
 - Say what is and what it does for the person: "Turn on Wi-Fi to see networks."
+- What a service, the kernel or another program says in its own words (`br-connection-create-socket`) goes to the log. The person reads a sentence of ours that
+  names what failed and says what to do.
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in English: [LANGUAGES.md](LANGUAGES.md) says how.
 - A number and its unit stay on one line ("43 °C", "47 MB/s"), wherever a text breaks.

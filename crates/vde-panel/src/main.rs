@@ -1938,7 +1938,7 @@ impl Panel {
                 let post = desk.post();
 
                 leaving.begin(move |why| {
-                    post.send(Message::Failed(why));
+                    post.send(Message::Failed(why.to_string()));
                 });
             }
 
